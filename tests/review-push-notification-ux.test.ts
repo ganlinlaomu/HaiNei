@@ -103,13 +103,14 @@ describe("review #11: push notification behavior", () => {
     expect(sw.showNotification.mock.calls.at(-1)![1]).toMatchObject({ renotify: true });
   });
 
-  it("still displays (iOS requires it) but stays silent while an app window is visible", async () => {
+  it("does not trust a stale visible WindowClient to suppress a delivered DM push", async () => {
     accountScope = await scope(ACCOUNT);
     const sw = worker([client("visible", { focused: true })]);
     await sw.push("4".repeat(64));
     expect(sw.showNotification).toHaveBeenCalledOnce();
-    expect(sw.showNotification.mock.calls[0][1]).toMatchObject({ silent: true });
-    expect(sw.showNotification.mock.calls[0][1].renotify).not.toBe(true);
+    expect(sw.showNotification.mock.calls[0][1]).toMatchObject({ renotify: true });
+    expect(sw.showNotification.mock.calls[0][1]).not.toHaveProperty("silent", true);
+    expect(sw.shown[0].close).not.toHaveBeenCalled();
   });
 
   it("keeps an unclaimed call push audible and visible even with a visible window", async () => {

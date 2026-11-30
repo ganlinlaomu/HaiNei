@@ -495,11 +495,11 @@ self.addEventListener('push', (event) => {
         } catch { /* already displayed; cleanup is best effort */ }
         return;
       }
-      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      const appVisible = windows.some(client => client.visibilityState === 'visible');
-      // Every push must still display a notification: WebKit revokes the
-      // subscription for silent pushes. While the app is on screen it shows
-      // its own unread state, so stay quiet; otherwise re-alert on replace.
+      // The server-side foreground lease and deferred queue are the sole
+      // authority for suppressing ordinary foreground messages. WebKit may
+      // leave a suspended PWA WindowClient marked "visible", so checking it
+      // here can silently close a genuine background notification.
+      // Every push that reaches this worker must therefore remain visible.
       // An unclaimed call must alert even if a window is visible but not ready.
       // A call keeps its own notification and stays until acted on; the
       // encrypted invite in the hint tells the app who is calling.
@@ -508,15 +508,8 @@ self.addEventListener('push', (event) => {
       await self.registration.showNotification('HaiNei', {
         body: isCall ? '你有一个语音来电' : '你有新的私信消息', icon:'/icon-192.png', badge:'/icon-192.png',
         tag, data:{type: isCall ? 'call' : 'message', ...(isCall ? { eventId: payload.hint?.eventId, accountScope: payload.accountScope } : {})},
-        ...(isCall ? { requireInteraction: true, renotify: true } : appVisible ? { silent: true } : { renotify: true })
+        ...(isCall ? { requireInteraction: true, renotify: true } : { renotify: true })
       });
-      // Ordinary foreground message alerts are quiet; an unclaimed call stays
-      // visible until an actual call UI takes over or the user acts on it.
-      if (appVisible && !isCall) {
-        try {
-          for (const notification of await self.registration.getNotifications({ tag })) notification.close();
-        } catch {}
-      }
       // Notification delivery must survive CacheStorage quota failures.
       try { await cacheEncryptedPushHint(payload); } catch {}
       await acknowledge();
