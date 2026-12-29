@@ -1,3 +1,4 @@
+import { reportReadPushMessages } from "@/services/pushNotifications";
 import { defineStore } from "pinia";
 import type { FriendshipRecord, OutgoingDmTaskRecord } from "@/db/dexie";
 import { DIRECT_MESSAGE_TYPE, canStartDirectMessage, directMessagePeer, directMessagePreview, isDirectMessageTags } from "@/nostr/messaging/directMessages";
@@ -1656,6 +1657,14 @@ export const useDirectMessagesStore = defineStore("directMessages", {
           this.unreadCount,
         ), undefined, account).catch(() => undefined);
       }
+
+      // Push cancellation is local read state, independent of peer read-receipt privacy.
+      // Include an explicit paged target, which may be outside the bounded store window.
+      reportReadPushMessages(account, [...items, ...(readThrough && !items.some(item => item.id === readThrough.id) ? [readThrough] : [])]
+        .filter(item => item.pubkey === peer && readable(item)
+          && item.conversationId === conversationId
+          && !isMessageAfter(inboxComparable(item), read))
+        .map(item => ({ senderPubkey: peer, messageId: item.id })));
 
       // Persist even when the in-memory cursor did not advance. The repository
       // owns monotonic compare/write and returns the durable winner, so a

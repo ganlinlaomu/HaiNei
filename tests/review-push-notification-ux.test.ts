@@ -69,6 +69,10 @@ function worker(windows: FakeClient[] = []) {
       });
       await settle();
     },
+    readMessages: async (ids: string[], scope = accountScope) => {
+      handlers.get("message")!({ data: { type: "READ_PUSH_MESSAGES", ids, accountScope: scope }, waitUntil: (p: Promise<unknown>) => pending.push(p) });
+      await settle();
+    },
     syncBadge: async (count: number) => {
       handlers.get("message")!({ data: { type: "SYNC_APP_BADGE", count, accountScope }, waitUntil: (p: Promise<unknown>) => pending.push(p) });
       await settle();
@@ -190,6 +194,36 @@ describe("review #11: push notification behavior", () => {
     expect(notification.close).not.toHaveBeenCalled();
     await sw.syncBadge(0);
     expect(notification.close).toHaveBeenCalledOnce();
+  });
+
+  it("silences a delayed push for an exact message already read, preserving genuine new messages", async () => {
+    accountScope = await scope(ACCOUNT);
+    const sw = worker([]);
+    await sw.syncBadge(0);
+    await sw.readMessages(["a".repeat(64)]);
+    await sw.push("a".repeat(64));
+    expect(sw.shown[0].options).toMatchObject({ silent: true, tag: "hainei-rejected-push" });
+    expect(sw.shown[0].close).toHaveBeenCalledOnce();
+    await sw.push("b".repeat(64));
+    expect(sw.shown.at(-1)!.options).toMatchObject({ renotify: true });
+  });
+
+  it("closes the read DM alert even when other messages remain unread", async () => {
+    accountScope = await scope(ACCOUNT);
+    const sw = worker([]);
+    await sw.push("a".repeat(64));
+    await sw.syncBadge(3);
+    await sw.readMessages(["a".repeat(64)]);
+    expect(sw.shown[0].close).toHaveBeenCalledOnce();
+  });
+
+  it("ignores read confirmations from another account", async () => {
+    accountScope = await scope(ACCOUNT);
+    const sw = worker([]);
+    await sw.syncBadge(0);
+    await sw.readMessages(["a".repeat(64)], "f".repeat(64));
+    await sw.push("a".repeat(64));
+    expect(sw.shown[0].options).toMatchObject({ renotify: true });
   });
 
   it("opens the conversation list in the visible window, not an arbitrary first client", async () => {

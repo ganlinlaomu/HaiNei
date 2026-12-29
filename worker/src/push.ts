@@ -478,6 +478,43 @@ export async function setPushForegroundByToken(
   return { foregroundUntil: until };
 }
 
+/** A local read cancels only this subscription's exact messages, including late triggers. */
+export async function acknowledgeReadPushMessages(
+  env: Env, endpointValue: unknown, tokenValue: unknown, messagesValue: unknown,
+  now = Math.floor(Date.now() / 1000),
+) {
+  const endpoint = validatedPushEndpoint(env, endpointValue);
+  const token = typeof tokenValue === "string" ? tokenValue.trim() : "";
+  if (!/^[A-Za-z0-9_-]{40,64}$/.test(token)) throw new HttpError(401, "invalid_presence_token");
+  if (!Array.isArray(messagesValue) || !messagesValue.length || messagesValue.length > 20
+    || messagesValue.some(item => !item || !PUBKEY.test(item.senderPubkey) || !EVENT_ID.test(item.messageId))) {
+    throw new HttpError(400, "invalid_read_push_messages");
+  }
+  const tokenHash = await sha256Hex(token);
+  await consumeRateLimit(env, `push:read:${tokenHash.slice(0, 24)}`, 120, 60, now);
+  const row = await env.DB.prepare(`
+    SELECT account_pubkey FROM hainei_push_subscriptions WHERE endpoint = ? AND presence_token_hash = ?
+  `).bind(endpoint, tokenHash).first<{ account_pubkey: string }>();
+  if (!row) throw new HttpError(401, "invalid_presence_token");
+  const endpointHash = await sha256Hex(endpoint);
+  const statements = messagesValue.flatMap((item: { senderPubkey: string; messageId: string }) => [
+    // Reuse delivery deduplication so a trigger arriving after the read is also suppressed.
+    env.DB.prepare(`
+      INSERT INTO hainei_push_deliveries
+        (sender_pubkey, recipient_pubkey, message_id, endpoint_hash, status, updated_at)
+      VALUES (?, ?, ?, ?, 'sent', ?)
+      ON CONFLICT(sender_pubkey, recipient_pubkey, message_id, endpoint_hash)
+      DO UPDATE SET status = 'sent', updated_at = excluded.updated_at
+    `).bind(item.senderPubkey, row.account_pubkey, item.messageId, endpointHash, now),
+    env.DB.prepare(`
+      DELETE FROM hainei_pending_pushes
+      WHERE sender_pubkey = ? AND recipient_pubkey = ? AND message_id = ? AND endpoint_hash = ?
+    `).bind(item.senderPubkey, row.account_pubkey, item.messageId, endpointHash),
+  ]);
+  await env.DB.batch(statements);
+  return { acknowledged: true };
+}
+
 export function sanitizePushAuthorizedSenders(value: unknown, recipientPubkey: string) {
   if (!Array.isArray(value)) throw new HttpError(400, "invalid_push_authorization");
   const senders = [...new Set(value
