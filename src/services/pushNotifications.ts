@@ -485,16 +485,89 @@ export async function testPushNotification(pubkey: string, signEvent: SignEvent)
   return "系统推送服务已接受测试通知；请确认本机是否弹出提醒。此结果不代表通知已经显示。";
 }
 
+type ReadPushMessage = { senderPubkey: string; messageId: string };
+const pendingReadPushKey = (pubkey: string) => `hainei_push_pending_reads_${pubkey.toLowerCase()}`;
+const readPushFlights = new Map<string, Promise<void>>();
+
+function pendingReadPushMessages(pubkey: string): ReadPushMessage[] {
+  try {
+    const stored = JSON.parse(deviceStorage.getItem(pendingReadPushKey(pubkey)) || "[]");
+    return Array.isArray(stored) ? stored.filter(item => item
+      && /^[a-f0-9]{64}$/.test(item.senderPubkey) && /^[a-f0-9]{64}$/.test(item.messageId)) : [];
+  } catch { return []; }
+}
+
+/** Save before any network work; presence heartbeats retry failed read acknowledgements. */
+export function reportReadPushMessages(pubkey: string, messages: ReadPushMessage[]) {
+  pubkey = pubkey.toLowerCase();
+  if (!supportsPushNotifications() || !pushEnabledForAccount(pubkey)) return;
+  const pending = new Map(pendingReadPushMessages(pubkey).map(item => [item.messageId, item]));
+  for (const item of messages) {
+    if (/^[a-f0-9]{64}$/.test(item.senderPubkey) && /^[a-f0-9]{64}$/.test(item.messageId)) {
+      pending.set(item.messageId, item);
+    }
+  }
+  if (!pending.size) return;
+  const pendingMessages = [...pending.values()];
+  deviceStorage.setItem(pendingReadPushKey(pubkey), JSON.stringify(pendingMessages));
+  void syncReadPushMessagesToWorker(pubkey, pendingMessages).catch(() => undefined);
+  void flushReadPushMessages(pubkey).catch(() => undefined);
+}
+
+async function syncReadPushMessagesToWorker(pubkey: string, messages: ReadPushMessage[]) {
+  if (!messages.length) return;
+  const registration = await withTimeout(navigator.serviceWorker.ready, SERVICE_WORKER_TIMEOUT_MS, "service worker 未就绪");
+  const subscription = await withTimeout(registration.pushManager.getSubscription(), PUSH_SUBSCRIBE_TIMEOUT_MS, "读取本机推送订阅超时");
+  const auth = subscription?.toJSON().keys?.auth;
+  if (!auth) return;
+  const ids = await Promise.all(messages.map(item => sha256Hex(`${auth}:${item.senderPubkey}:${item.messageId}`)));
+  const accountScope = await sha256Hex(pubkey);
+  (navigator.serviceWorker.controller || registration.active)?.postMessage({ type: "READ_PUSH_MESSAGES", ids, accountScope });
+}
+
+async function flushReadPushMessages(pubkey: string): Promise<void> {
+  const active = readPushFlights.get(pubkey);
+  if (active) return active;
+  const endpoint = deviceStorage.getItem(endpointKey(pubkey));
+  const presenceToken = deviceStorage.getItem(presenceTokenKey(pubkey));
+  if (!endpoint || !presenceToken) return;
+  const task = (async () => {
+    let messages = pendingReadPushMessages(pubkey);
+    while (messages.length) {
+      const batch = messages.slice(0, 20);
+      const response = await pushFetch(`${baseUrl()}/api/push/read`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint, presenceToken, messages: batch }), keepalive: true,
+      });
+      const result = await responseJson(response, "推送已读状态更新失败");
+      if (result?.acknowledged !== true) throw new Error("推送已读状态未确认");
+      const accepted = new Set(batch.map(item => item.messageId));
+      messages = pendingReadPushMessages(pubkey).filter(item => !accepted.has(item.messageId));
+      if (messages.length) deviceStorage.setItem(pendingReadPushKey(pubkey), JSON.stringify(messages));
+      else deviceStorage.removeItem(pendingReadPushKey(pubkey));
+    }
+  })();
+  readPushFlights.set(pubkey, task);
+  try { await task; } finally { readPushFlights.delete(pubkey); }
+}
+
 /**
  * A subscription-scoped capability makes the lifecycle request cheap and
  * safe to send with keepalive. The delayed queue is still the correctness
  * fallback when iOS freezes the page before a final hidden report.
  */
 export async function reportPushForeground(pubkey: string, foreground: boolean) {
+  pubkey = pubkey.toLowerCase();
   if (!supportsPushNotifications() || !pushEnabledForAccount(pubkey)) return;
+  // Retry local suppression too: the previous page may have closed before its
+  // service worker was ready, while the persisted server acknowledgement remains.
+  void syncReadPushMessagesToWorker(pubkey, pendingReadPushMessages(pubkey)).catch(() => undefined);
   const endpoint = deviceStorage.getItem(endpointKey(pubkey));
   const presenceToken = deviceStorage.getItem(presenceTokenKey(pubkey));
   if (!endpoint || !presenceToken) return;
+  // Cancel messages already read before releasing the foreground queue.
+  // A failed acknowledgement keeps the short lease until its natural expiry.
+  await flushReadPushMessages(pubkey);
   const response = await fetch(`${baseUrl()}/api/push/presence`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

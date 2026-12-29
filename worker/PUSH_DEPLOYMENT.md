@@ -102,3 +102,12 @@ npm exec wrangler -- deploy --config worker/wrangler.toml
 来电请求快速失败时最多重试一次，使用同一 canonical ID，且只在最初 5 秒内、呼叫仍在进行时启动重试。普通消息原有持久化重试不变；来电不会进入 24 小时补发队列。`call_push_requested` 表示服务器接受请求，不代表手机已显示。页面确认结果见 `call_notification_handoff`，失败见 `call_notification_handoff_failed`。
 
 发布后用两台真实设备验证：前台来电只显示页面提醒；关闭 PWA 后立即拨打以及等一分钟后拨打均有系统通知；铃声 autoplay 被拒绝不再额外弹系统横幅；同账号另一台后台设备仍收到通知；点通知唤回当前页面；快速接听／拒绝与 Relay 乱序回执不产生幽灵来电。网络严重延迟、系统通知权限／专注模式和 iOS 后台调度仍可能影响送达，不能以单元测试代替 iPhone 实测，也不能宣称具备 CallKit 系统电话能力。
+
+
+## 8. 已读私信取消延迟推送
+
+此修复需要先发布 Worker，再发布 Pages，无新增 D1 迁移。新增 `/api/push/read` 使用现有 endpoint 专属 presence token，按本机、发送人和 canonical message ID 确认已读；复用 `hainei_push_deliveries` 去重记录，并删除对应 `hainei_pending_pushes`，防止先已读、后触发推送的乱序情况。每次最多确认 20 条，不改变前台租约和其他设备的提醒。
+
+客户端先保存待确认消息，立即用 keepalive 上报；失败会在下次前台状态心跳重试，切后台前先完成待确认消息。该过程独立于发给好友的已读回执设置。Service Worker 同时记录对应的通知 ID，处理已在途的旧推送并撤下该消息的现有通知，其他未读消息仍可提醒。
+
+发布后验证：前台读完私信立即退出不再补发；保留一条未读后退出仍提醒；先读后到达推送触发请求不会再提醒；断网阅读、恢复连接后确认重试；同账号其他设备仍正常提醒。已经交给系统的推送无法撤回，WebKit 对已处理推送沿用现有的短暂静音通知并关闭逻辑，仍需 iPhone 实测。

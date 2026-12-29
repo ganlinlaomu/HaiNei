@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { acknowledgeVisibleCall, CALL_PUSH_HANDOFF_MS, processDeferredPushes, setPushForeground, setPushForegroundByToken, triggerGenericPush } from "../worker/src/push";
+import { acknowledgeReadPushMessages, acknowledgeVisibleCall, CALL_PUSH_HANDOFF_MS, processDeferredPushes, setPushForeground, setPushForegroundByToken, triggerGenericPush } from "../worker/src/push";
 import { handleRequest } from "../worker/src/index";
 import type { Env } from "../worker/src/types";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
@@ -137,6 +137,59 @@ describe("per-device incoming-call notification ownership", () => {
     await processDeferredPushes(env, pending.endpoint_hash);
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(db.db.prepare("SELECT COUNT(*) AS count FROM hainei_pending_pushes").get()).toEqual({ count: 0 });
+  });
+
+  async function readToken() {
+    const token = "t".repeat(43);
+    const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("hex");
+    db.db.prepare("UPDATE hainei_push_subscriptions SET presence_token_hash = ? WHERE endpoint = ?").run(hash, ENDPOINT);
+    return token;
+  }
+
+  it("cancels a read message while preserving unread messages and other devices", async () => {
+    addDevice(OTHER_ENDPOINT, Math.floor(Date.now() / 1000) + 40);
+    const unread = "d".repeat(64);
+    await triggerGenericPush(env, CALLER, [CALLEE], "message", MESSAGE);
+    await triggerGenericPush(env, CALLER, [CALLEE], "message", unread);
+    const token = await readToken();
+    await acknowledgeReadPushMessages(env, ENDPOINT, token, [{ senderPubkey: CALLER, messageId: MESSAGE }]);
+    const rows = db.db.prepare("SELECT endpoint, message_id FROM hainei_pending_pushes").all();
+    expect(rows).toHaveLength(3);
+    expect(rows).not.toContainEqual({ endpoint: ENDPOINT, message_id: MESSAGE });
+    await setPushForeground(env, CALLEE, ENDPOINT, false);
+    const hash = db.db.prepare("SELECT endpoint_hash FROM hainei_pending_pushes WHERE endpoint = ?").get(ENDPOINT) as any;
+    await processDeferredPushes(env, hash.endpoint_hash);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe(ENDPOINT);
+  });
+
+  it("suppresses a trigger that arrives after its message was read", async () => {
+    await acknowledgeReadPushMessages(env, ENDPOINT, await readToken(), [{ senderPubkey: CALLER, messageId: MESSAGE }]);
+    await setPushForeground(env, CALLEE, ENDPOINT, false);
+    await triggerGenericPush(env, CALLER, [CALLEE], "message", MESSAGE);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts read acknowledgements through the token-authenticated HTTP route", async () => {
+    await triggerGenericPush(env, CALLER, [CALLEE], "message", MESSAGE);
+    const response = await handleRequest(new Request("https://worker.test/api/push/read", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint: ENDPOINT, presenceToken: await readToken(),
+        messages: [{ senderPubkey: CALLER, messageId: MESSAGE }] }),
+    }), env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ acknowledged: true });
+    expect(db.db.prepare("SELECT COUNT(*) AS count FROM hainei_pending_pushes").get()).toEqual({ count: 0 });
+  });
+
+  it("rejects another device token and malformed read identifiers without clearing pending messages", async () => {
+    await triggerGenericPush(env, CALLER, [CALLEE], "message", MESSAGE);
+    const token = await readToken();
+    await expect(acknowledgeReadPushMessages(env, ENDPOINT, "x".repeat(43), [{ senderPubkey: CALLER, messageId: MESSAGE }]))
+      .rejects.toMatchObject({ status: 401 });
+    await expect(acknowledgeReadPushMessages(env, ENDPOINT, token, [{ senderPubkey: CALLER, messageId: "bad" }]))
+      .rejects.toMatchObject({ status: 400 });
+    expect(db.db.prepare("SELECT COUNT(*) AS count FROM hainei_pending_pushes").get()).toEqual({ count: 1 });
   });
 
   it("updates presence with the endpoint-scoped token instead of an account signature", async () => {

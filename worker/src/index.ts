@@ -9,7 +9,7 @@ import { handleVideoThumbRequest, isVideoThumbPath } from "./videoThumbs";
 import {
   getPushPublicKey,
   removePushSubscription, setPushForeground, acknowledgeVisibleCall,
-  setPushForegroundByToken,
+  setPushForegroundByToken, acknowledgeReadPushMessages,
   replacePushAuthorizationPolicy,
   savePushSubscription,
   syncPushSubscription,
@@ -181,6 +181,10 @@ export async function handleRequest(request: Request, env: Env) {
         env, payload.challenge, payload.event, undefined, "hainei_push", authBinding(request, payload),
       );
       return json(await setPushForeground(env, pubkey, payload.endpoint, payload.foreground));
+    }
+    if (path === "/api/push/read") {
+      const payload = await body(request, env, 24 * 1024);
+      return json(await acknowledgeReadPushMessages(env, payload.endpoint, payload.presenceToken, payload.messages));
     }
     if (path === "/api/push/call-handled") {
       const payload = await body(request, env, 8 * 1024);

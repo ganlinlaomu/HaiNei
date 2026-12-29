@@ -2,8 +2,8 @@
  * Clean & Stable Service Worker
  * ====================================================== */
 
-const VERSION = "0.1.237"; // ⚠️ 更新代码时同步修改此版本号
-const BUILD_ID = "source-6475a26e94766eb1"; // Replaced by scripts/update-sw-version.js on every production build
+const VERSION = "0.1.238"; // ⚠️ 更新代码时同步修改此版本号
+const BUILD_ID = "source-33a1a2877e52a200"; // Replaced by scripts/update-sw-version.js on every production build
 const CACHE_PREFIX = 'closed-community-pwa';
 const ASSETS_CACHE = `${CACHE_PREFIX}-assets-${VERSION}-${BUILD_ID}`;
 const HTML_CACHE = `${CACHE_PREFIX}-html-${VERSION}-${BUILD_ID}`;
@@ -153,7 +153,7 @@ async function scopedPushHint(payload) {
   state = {
     ...state,
     scope: hasStoredScope ? state.scope : payload.accountScope,
-    seen: [...seen, payload.notificationId].slice(-256)
+    seen: [...seen, payload.notificationId].slice(-512)
   };
   return async () => {
     // Only acknowledge notifications that the browser actually displayed.
@@ -313,6 +313,30 @@ self.addEventListener('message', (event) => {
         }
       } catch { /* best effort while the page is being suspended */ }
     })());
+    return;
+  }
+  if (event.data?.type === 'READ_PUSH_MESSAGES') {
+    const data = event.data;
+    badgeUpdateQueue = badgeUpdateQueue.catch(() => undefined).then(async () => {
+      if (!/^[a-f0-9]{64}$/.test(data.accountScope || '')) return;
+      const cache = await caches.open(RUNTIME_STATE_CACHE);
+      const url = new URL('/__hainei_push_state__', self.location.origin).href;
+      let state = {};
+      try { state = await (await cache.match(url))?.json() || {}; } catch {}
+      // A read from an old page cannot replace the signed-in account's scope.
+      if (state.scope !== undefined && state.scope !== data.accountScope) return;
+      const ids = (Array.isArray(data.ids) ? data.ids : [])
+        .filter(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id)).slice(-512);
+      const seen = Array.isArray(state.seen) ? state.seen : [];
+      await cache.put(url, new Response(JSON.stringify({ ...state, scope: data.accountScope,
+        seen: [...new Set([...seen, ...ids])].slice(-512) })));
+      for (const notification of await self.registration.getNotifications({ tag: DM_NOTIFICATION_TAG })) {
+        if (notification.data?.accountScope === data.accountScope && ids.includes(notification.data?.notificationId)) {
+          notification.close();
+        }
+      }
+    });
+    event.waitUntil(badgeUpdateQueue);
     return;
   }
   if (event.data?.type === 'SYNC_APP_BADGE') {
@@ -507,7 +531,7 @@ self.addEventListener('push', (event) => {
       const tag = isCall ? CALL_NOTIFICATION_TAG : DM_NOTIFICATION_TAG;
       await self.registration.showNotification('HaiNei', {
         body: isCall ? '你有一个语音来电' : '你有新的私信消息', icon:'/icon-192.png', badge:'/icon-192.png',
-        tag, data:{type: isCall ? 'call' : 'message', ...(isCall ? { eventId: payload.hint?.eventId, accountScope: payload.accountScope } : {})},
+        tag, data:{type: isCall ? 'call' : 'message', notificationId: payload.notificationId, accountScope: payload.accountScope, ...(isCall ? { eventId: payload.hint?.eventId } : {})},
         ...(isCall ? { requireInteraction: true, renotify: true } : { renotify: true })
       });
       // Notification delivery must survive CacheStorage quota failures.

@@ -11,6 +11,7 @@ import {
 import { useMessagesStore, type InboxItem } from "@/stores/messages";
 import { useFriendshipsStore } from "@/stores/friendships";
 import { useDirectMessagesStore } from "@/stores/directMessages";
+import { reportReadPushMessages } from "@/services/pushNotifications";
 import { scheduleAccountStateSync } from "@/services/accountStateSync";
 
 const ACCOUNT = "a".repeat(64);
@@ -20,6 +21,7 @@ const CONVERSATION = "dm-persisted-history";
 // on slower machines (e.g. a Raspberry Pi) that alone approaches 5s.
 const SLOW_SEED_TIMEOUT_MS = 20_000;
 vi.mock("@/stores/keys", () => ({ useKeyStore: () => ({ pkHex: "a".repeat(64), supportsNip44: true }) }));
+vi.mock("@/services/pushNotifications", () => ({ reportReadPushMessages: vi.fn() }));
 vi.mock("@/services/accountStateSync", () => ({ scheduleAccountStateSync: vi.fn() }));
 
 function item(index: number, sender = PEER): InboxItem {
@@ -54,6 +56,17 @@ beforeEach(async () => {
     db.accountMeta.clear(), db.outgoingQueue.clear(), db.outgoingDmTasks.clear(), db.messageSyncStates.clear()]);
 });
 afterEach(() => { lockLocalVault(ACCOUNT); vi.restoreAllMocks(); });
+
+it("cancels pushes only for incoming messages actually covered by the visible read target", async () => {
+  await save(item(100));
+  await save(item(101));
+  const direct = await restore();
+  vi.mocked(reportReadPushMessages).mockClear();
+  await direct.markPeerRead(PEER, item(100));
+  expect(reportReadPushMessages).toHaveBeenCalledWith(ACCOUNT, [{ senderPubkey: PEER, messageId: item(100).id }]);
+  await direct.reconcileDurableUnread();
+  expect(direct.unreadCount).toBe(1);
+});
 
 describe("legacy DM read-state migration", () => {
   it("moves the newer legacy dm-read cursor into conversationReadStates and deletes the mirror", async () => {

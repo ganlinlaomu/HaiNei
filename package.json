@@ -1,7 +1,7 @@
 {
   "name": "closed-community-pwa",
-  "version": "0.1.237",
-  "releaseSummary": "前台聊天不再弹系统横幅，切到后台后待发私信可靠补送，推送验证也不再反复要求签名",
+  "version": "0.1.238",
+  "releaseSummary": "已读私信不再重复提醒，取消本机延迟推送并在断网恢复后重试",
   "private": true,
   "scripts": {
     "postinstall": "node scripts/patch-trystero-nostr.js",
