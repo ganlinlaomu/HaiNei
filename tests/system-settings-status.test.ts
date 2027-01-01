@@ -38,7 +38,7 @@ describe("System Settings status UX", () => {
     }
     const debug = readFileSync(join(process.cwd(), "src/views/Debug.vue"), "utf8");
     expect(debug).toContain("<h3>私信 Relay</h3>");
-    expect(debug).toContain("都发到「默认 Relay + 写入 Relay」，从「默认 Relay + 读取 Relay」接收");
+    expect(debug).toContain("都发到「已启用的默认 Relay + 写入 Relay」，从「已启用的默认 Relay + 读取 Relay」接收");
     expect(debug).toContain("发送时不查询对方的 kind 10050");
     expect(debug).toContain("dmSendRelays()");
     expect(debug).toContain("dmReceiveRelays()");
