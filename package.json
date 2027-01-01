@@ -1,7 +1,7 @@
 {
   "name": "closed-community-pwa",
-  "version": "0.1.239",
-  "releaseSummary": "Android 新增原生私信与来电提醒，无需 Google Play 服务，可在系统设置中开启",
+  "version": "0.1.240",
+  "releaseSummary": "连接设置支持在本机单独停用系统 Relay，停用后不再连接或重试",
   "private": true,
   "scripts": {
     "postinstall": "node scripts/patch-trystero-nostr.js",

@@ -1,5 +1,5 @@
 import type { EventTemplate, VerifiedEvent } from "nostr-tools/core";
-import { normalizeRelayUrl } from "@/services/connectionSettings";
+import { isRelayDisabled, normalizeRelayUrl } from "@/services/connectionSettings";
 import { haineiWorkerBaseUrl } from "@/services/workerUrl";
 import { signedWorkerPost } from "@/services/workerAuth";
 import { timedJsonFetch } from "@/utils/timedFetch";
@@ -179,7 +179,7 @@ export async function getManagedRelayConfig(force = false): Promise<ManagedRelay
 
 export async function getManagedRelaySessionForUrl(url: string, force = false): Promise<ManagedRelaySession | null> {
   const normalizedUrl = normalizeRelayUrl(url);
-  if (!normalizedUrl) return null;
+  if (!normalizedUrl || isRelayDisabled(normalizedUrl)) return null;
   // A saved session for the relay last configured as managed is enough to
   // connect. Fetching the config first cost a worker round trip on every
   // start, and on a slow network its 3 s timeout kept the relay offline.
@@ -269,7 +269,7 @@ function relayInfoUrl(url: string) {
  */
 export async function managedReceivedSinceRelay(): Promise<string> {
   const url = managedRelayUrlFromCache();
-  if (!url) return "";
+  if (!url || isRelayDisabled(url)) return "";
   const now = Date.now();
   if (receivedSinceProbe?.url !== url) {
     try {

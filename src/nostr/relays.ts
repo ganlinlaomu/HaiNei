@@ -12,6 +12,7 @@ import {
   ACTIVE_RELAY_CONFIGS_KEY,
   DEFAULT_RELAY_URLS,
   normalizeRelayUrl,
+  isRelayDisabled,
   type RelayConfig
 } from "@/services/connectionSettings";
 import { performanceCounters } from "@/services/nostrCache";
@@ -379,14 +380,14 @@ export function getRelaysFromStorage(mode: "read" | "write" | "both" = "both") {
         && !relay.deleted
         && (mode === "both" ? relay.read || relay.write : relay[mode])
       );
-      return [...new Set(matching.map(relay => normalizeRelayUrl(relay.url)).filter(Boolean))];
+      return [...new Set(matching.map(relay => normalizeRelayUrl(relay.url)).filter(url => url && !isRelayDisabled(url)))];
     }
     const raw = deviceStorage.getItem("custom-relays");
-    if (raw) return [...new Set(raw.split(/\r?\n/).map(normalizeRelayUrl).filter(Boolean))];
+    if (raw) return [...new Set(raw.split(/\r?\n/).map(normalizeRelayUrl).filter(url => url && !isRelayDisabled(url)))];
   } catch {
     // Defaults keep startup and offline restore usable when a mirror is corrupt.
   }
-  return DEFAULT_RELAYS.slice();
+  return DEFAULT_RELAYS.filter(url => !isRelayDisabled(url));
 }
 
 function ensureRelayConn(url: string): RelayConn {
@@ -450,7 +451,7 @@ function ensureRelayConn(url: string): RelayConn {
   };
 
   const create = async () => {
-    if (!conn.shouldReconnect) return;
+    if (isRelayDisabled(url) || !conn.shouldReconnect) return;
     if (conn.connecting || conn.ws?.readyState === 0 || conn.ws?.readyState === 1) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     conn.connecting = true;
@@ -460,7 +461,7 @@ function ensureRelayConn(url: string): RelayConn {
       const managedSession = managedRelayUrlFromCache() === url
         ? await getManagedRelaySessionForUrl(url)
         : null;
-      if (generation !== conn.generation || !conn.shouldReconnect || conn.ws?.readyState === 0 || conn.ws?.readyState === 1) {
+      if (isRelayDisabled(url) || generation !== conn.generation || !conn.shouldReconnect || conn.ws?.readyState === 0 || conn.ws?.readyState === 1) {
         if (generation === conn.generation) conn.connecting = false;
         return;
       }
@@ -693,7 +694,7 @@ function ensureRelayConn(url: string): RelayConn {
 /** Start active relay connections without creating subscriptions or traffic. */
 export function warmRelays(relays: string[]) {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-  for (const url of [...new Set(relays.map(normalizeRelayUrl).filter(Boolean))]) {
+  for (const url of [...new Set(relays.map(normalizeRelayUrl).filter(url => url && !isRelayDisabled(url)))]) {
     const existing = relaysMap[url];
     const conn = existing || ensureRelayConn(url);
     conn.warm = true;
@@ -732,7 +733,7 @@ export function subscribe(relays: string[], filtersArray: any[]) {
   const filters = Array.isArray(filtersArray) ? filtersArray : [filtersArray];
   const perRelaySubIds: Array<{ url: string; subId: string; timer: ReturnType<typeof setTimeout> } > = [];
 
-  for (const rawUrl of [...new Set(relays.map(normalizeRelayUrl).filter(Boolean))]) {
+  for (const rawUrl of [...new Set(relays.map(normalizeRelayUrl).filter(url => url && !isRelayDisabled(url)))]) {
     const url = rawUrl;
     const conn = ensureRelayConn(url);
     const subId = "sub_" + Math.random().toString(36).slice(2, 10);
@@ -843,7 +844,7 @@ function waitForRelayReady(conn: RelayConn, timeoutMs: number): Promise<boolean>
  * - pending publishes retain ownership of the socket until settled
  */
 export async function publish(relays: string[], event: any): Promise<Array<{ relay: string; ok: boolean; reason?: any; ts: number }>> {
-  const promises = [...new Set(relays.map(normalizeRelayUrl).filter(Boolean))].map(async (url) => {
+  const promises = [...new Set(relays.map(normalizeRelayUrl).filter(url => url && !isRelayDisabled(url)))].map(async (url) => {
     const conn = ensureRelayConn(url);
     conn.activePublishes++;
     updateRelayIdleLease(conn);
@@ -978,6 +979,7 @@ export function getRelayPerformanceDiagnostics() {
  * publication is explicitly rejected for outbox retry, never orphaned.
  */
 export function reconnectRelay(url: string) {
+  if (isRelayDisabled(url)) return;
   url = normalizeRelayUrl(url);
   if (!url) return;
   const conn = relaysMap[url];
@@ -1062,7 +1064,7 @@ export const pool = {
  * and probe quiet "connected" sockets that may have died while suspended. */
 export function restoreRelayConnections(relays = getRelaysFromStorage("read")) {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-  for (const url of [...new Set(relays.map(normalizeRelayUrl).filter(Boolean))]) {
+  for (const url of [...new Set(relays.map(normalizeRelayUrl).filter(url => url && !isRelayDisabled(url)))]) {
     const conn = relaysMap[url] || ensureRelayConn(url);
     conn.warm = true;
     renewRelayIdleLease(conn);

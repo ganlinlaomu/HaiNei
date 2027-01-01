@@ -1,5 +1,5 @@
 import type { Room } from "trystero";
-import { DEFAULT_RELAY_URLS, getOrCreateDeviceId } from "@/services/connectionSettings";
+import { DEFAULT_RELAY_URLS, isRelayDisabled, signalingRelayConfig, getOrCreateDeviceId } from "@/services/connectionSettings";
 import { deviceStorage } from "@/services/deviceStorage";
 import { cachedManagedRelaySession, getManagedRelaySessionForUrl, managedRelayUrlFromCache, turnIceServers } from "@/services/relaySession";
 import { createNearbyRtcDiagnostics } from "@/services/nearbyRtcDiagnostics";
@@ -98,9 +98,10 @@ export function parsePairing(value: string): NearbyRoomKey | null {
  */
 const managedNearbyRelay = () => {
   const url = managedRelayUrlFromCache();
-  return url && (DEFAULT_RELAY_URLS as readonly string[]).includes(url) ? url : "";
+  return url && !isRelayDisabled(url) && (DEFAULT_RELAY_URLS as readonly string[]).includes(url) ? url : "";
 };
-type RelayHooks = { __haineiRelaySocketProtocols?: (url: string) => string[] | undefined; __haineiRelayRecoverable?: (url: string) => boolean };
+type RelayHooks = { __haineiRelayDisabled?: (url: string) => boolean; __haineiRelaySocketProtocols?: (url: string) => string[] | undefined; __haineiRelayRecoverable?: (url: string) => boolean };
+(globalThis as RelayHooks).__haineiRelayDisabled = isRelayDisabled;
 (globalThis as RelayHooks).__haineiRelaySocketProtocols = url => {
   const session = cachedManagedRelaySession(url);
   return session ? ["nostr", `relay-app.${session.token}`] : undefined;
@@ -399,7 +400,7 @@ export class NearbyRoom {
       appId: NEARBY_APP_ID,
       password: key.password,
       maxReceiveBytes: NEARBY_MAX_BATCH_BYTES,
-      relayConfig: { urls: [...DEFAULT_RELAY_URLS], redundancy: DEFAULT_RELAY_URLS.length },
+      relayConfig: signalingRelayConfig(),
       rtcConfig: { iceServers: [...ICE_SERVERS, ...turn] },
       rtcPolyfill: this.rtcDiagnostics.PeerConnection,
     }, key.roomId, {

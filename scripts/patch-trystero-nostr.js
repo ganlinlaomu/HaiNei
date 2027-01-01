@@ -231,3 +231,28 @@ if (!core.includes(sessionSocket)) {
   fs.writeFileSync(corePath, core.replace(plainSocket, sessionSocket));
   console.log("Applied Trystero relay session subprotocol patch");
 }
+
+// Existing rooms keep their own socket and retry timer, independent of the
+// message client. Suspend them on opt-out and resume on explicit re-enable.
+const patchedCore = fs.readFileSync(corePath, "utf8");
+if (!patchedCore.includes("__haineiRelayDisabled")) {
+  const result = patchedCore
+    .replace("if (client.isClosed) return;\n\t\tretryTimer", "if (client.isClosed || globalThis.__haineiRelayDisabled?.(url)) return;\n\t\tretryTimer")
+    .replace("if (client.isClosed || isReconnectPending)", "if (client.isClosed || globalThis.__haineiRelayDisabled?.(url) || isReconnectPending)")
+    .replace("client.close = () => {", `const onRelayChange = (event) => {
+    if (event.detail !== url.replace(/\\/$/, "") || client.isClosed) return;
+    if (globalThis.__haineiRelayDisabled?.(url)) {
+      clearTimeout(retryTimer);
+      if (client.socket) {
+        client.socket.onclose = null;
+        client.socket.close();
+      }
+    } else if (!client.socket || client.socket.readyState >= 2) init();
+  };
+  globalThis.addEventListener?.("hainei-relay-change", onRelayChange);
+  client.close = () => {
+    globalThis.removeEventListener?.("hainei-relay-change", onRelayChange);`)
+    .replace("\t\tclient.socket.close();", "\t\tclient.socket?.close();");
+  if (result.split("__haineiRelayDisabled").length !== 4) throw new Error("Trystero relay control target changed");
+  fs.writeFileSync(corePath, result);
+}

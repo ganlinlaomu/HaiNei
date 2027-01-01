@@ -165,6 +165,43 @@ export function normalizeRelayUrl(input: string): string {
   }
 }
 
+// A network restriction on one device must survive account sync without
+// changing the bootstrap configuration of the user's other devices.
+const DISABLED_SYSTEM_RELAYS = "hainei_disabled_system_relays";
+export function disabledSystemRelays(): string[] {
+  try {
+    const raw = JSON.parse(deviceStorage.getItem(DISABLED_SYSTEM_RELAYS) || "[]");
+    return Array.isArray(raw) ? raw.filter(url => typeof url === "string").map(normalizeRelayUrl).filter(Boolean) : [];
+  } catch { return []; }
+}
+
+export function isRelayDisabled(url: string) {
+  return disabledSystemRelays().includes(normalizeRelayUrl(url));
+}
+
+export function setSystemRelayEnabled(url: string, enabled: boolean) {
+  const disabled = new Set(disabledSystemRelays());
+  if (enabled) disabled.delete(url);
+  else disabled.add(url);
+  deviceStorage.setItem(DISABLED_SYSTEM_RELAYS, JSON.stringify([...disabled]));
+  if (typeof window !== "undefined" && typeof CustomEvent !== "undefined") {
+    window.dispatchEvent(new CustomEvent("hainei-relay-change", { detail: url }));
+  }
+  return [...disabled];
+}
+
+export function signalingRelayConfig() {
+  const urls: string[] = DEFAULT_RELAY_URLS.filter(url => !isRelayDisabled(url));
+  if (!urls.length) {
+    const active: RelayConfig[] = JSON.parse(deviceStorage.getItem(ACTIVE_RELAY_CONFIGS_KEY) || "[]");
+    for (const item of active) {
+      if (item.enabled && !item.deleted && item.read && item.write && !isRelayDisabled(item.url)) urls.push(item.url);
+    }
+  }
+  if (!urls.length) throw new Error("请先在连接设置中启用一个可读写的 Relay");
+  return { urls, redundancy: urls.length };
+}
+
 export function normalizeMediaUrl(input: string): string {
   const trimmed = input.trim();
   if (!trimmed) return "";
@@ -463,8 +500,8 @@ export function rankRelayConfigs(items: RelayConfig[], now = Date.now()): RelayC
     );
 }
 
-export function selectRelayConfigs(items: RelayConfig[], max = 5, now = Date.now()): RelayConfig[] {
-  const ranked = rankRelayConfigs(ensureRelayModes(items), now);
+export function selectRelayConfigs(items: RelayConfig[], max = 5, now = Date.now(), disabled = disabledSystemRelays()): RelayConfig[] {
+  const ranked = rankRelayConfigs(ensureRelayModes(items).filter(item => !disabled.includes(item.url)), now);
   if (ranked.length <= max) return ranked;
   const systemRelays = ranked.filter(item =>
     item.source === "default" && (DEFAULT_RELAY_URLS as readonly string[]).includes(item.url)

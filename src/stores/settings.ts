@@ -13,6 +13,9 @@ import { getManagedRelayConfig } from "@/services/relaySession";
 import {
   ACTIVE_RELAY_CONFIGS_KEY,
   DEFAULT_RELAY_URLS,
+  disabledSystemRelays,
+  setSystemRelayEnabled,
+  isRelayDisabled,
   SETTINGS_VERSION,
   createDefaultConnectionSettings,
   dedupeMedia,
@@ -60,12 +63,12 @@ type StoredSettingsData = {
 let relayHealthUnsubscribe: (() => void) | null = null;
 const MANAGED_RELAY_STORAGE_KEY = "hainei_managed_relay_url";
 
-function selectRuntimeRelayConfigs(items: RelayConfig[]) {
-  const required = items.filter(item =>
+function selectRuntimeRelayConfigs(items: RelayConfig[], disabled: string[]) {
+  const required = items.filter(item => !disabled.includes(item.url) &&
     item.enabled && !item.deleted && item.source === "default"
     && ((DEFAULT_RELAY_URLS as readonly string[]).includes(item.url) || item.updatedBy === "managed-worker")
   );
-  const ranked = selectRelayConfigs(items, 5);
+  const ranked = selectRelayConfigs(items, 5, Date.now(), disabled);
   const requiredUrls = new Set(required.map(item => item.url));
   const others = ranked.filter(item => !requiredUrls.has(item.url));
   return [...others.slice(0, Math.max(0, 5 - required.length)), ...required].slice(0, 5);
@@ -83,9 +86,7 @@ export function dataSaverKeyFor(pkHex?: string | null) {
 }
 
 export function settingsSyncRelays(mode: "read" | "write") {
-  // Every installation knows the bootstrap defaults. Always include them for
-  // settings transport so a new device can discover user-specific Relay config.
-  return [...new Set([...DEFAULT_RELAY_URLS, ...getRelaysFromStorage(mode)])];
+  return [...new Set([...DEFAULT_RELAY_URLS, ...getRelaysFromStorage(mode)])].filter(url => !isRelayDisabled(url));
 }
 
 function readJsonArray(key: string): unknown[] {
@@ -111,6 +112,7 @@ function readLegacyRelays(): unknown[] {
 
 export const useSettingsStore = defineStore("settings", {
   state: () => ({
+    disabledRelays: disabledSystemRelays(),
     settings: createDefaultConnectionSettings() as ConnectionSettings,
     relayHealth: {} as Record<string, RelayHealth>,
     mediaHealth: {} as Record<string, MediaServerHealth>,
@@ -135,7 +137,7 @@ export const useSettingsStore = defineStore("settings", {
   getters: {
     relayList: (state) => relayConfigsWithHealth(state.settings.relays, state.relayHealth)
       .filter(item => !item.deleted)
-      .slice()
+      .map(item => state.disabledRelays.includes(item.url) ? { ...item, enabled: false } : item)
       .sort((a, b) => {
         const source = { user: 0, nip65: 1, default: 2 };
         return source[a.source] - source[b.source] || a.url.localeCompare(b.url);
@@ -148,7 +150,7 @@ export const useSettingsStore = defineStore("settings", {
       return enabled.concat(visible.filter(item => !item.enabled));
     },
     activeRelays: (state) => selectRuntimeRelayConfigs(
-      relayConfigsWithHealth(state.settings.relays, state.relayHealth)
+      relayConfigsWithHealth(state.settings.relays, state.relayHealth), state.disabledRelays
     ),
     activeMediaServers: (state) => effectiveMediaServers(
       mediaServersWithHealth(state.settings.mediaServers, state.mediaHealth)
@@ -253,6 +255,7 @@ export const useSettingsStore = defineStore("settings", {
 
       if (this.loadedFor !== targetPk) this.reset();
       this.loadedFor = targetPk;
+      this.disabledRelays = disabledSystemRelays();
       try {
         this.dataSaver = deviceStorage.getItem(dataSaverKeyFor(targetPk)!) === "1";
       } catch { this.dataSaver = false; }
@@ -447,7 +450,7 @@ export const useSettingsStore = defineStore("settings", {
     applySettings(_connectNewRelays = false) {
       const previousRelays = new Set(getRelaysFromStorage());
       const activeRelays = selectRuntimeRelayConfigs(
-        relayConfigsWithHealth(this.settings.relays, this.relayHealth)
+        relayConfigsWithHealth(this.settings.relays, this.relayHealth), this.disabledRelays
       );
       const activeUrls = activeRelays.map(item => item.url);
       const activeSet = new Set(activeUrls);
@@ -541,6 +544,7 @@ export const useSettingsStore = defineStore("settings", {
       }
       const now = Date.now();
       const existing = this.settings.relays.find(item => item.url === url);
+      if (existing && this.disabledRelays.includes(url)) return this.updateRelay(url, { enabled: true });
       if (existing) {
         Object.assign(existing, {
           read: true,
@@ -574,8 +578,16 @@ export const useSettingsStore = defineStore("settings", {
       const relay = this.settings.relays.find(item => item.url === url && !item.deleted);
       if (!relay) return false;
       if (relay.source === "default" || (DEFAULT_RELAY_URLS as readonly string[]).includes(relay.url)) {
-        this._setValidationError("系统 Relay 固定保持启用并允许读取/写入。");
-        return false;
+        if (typeof patch.enabled !== "boolean" || patch.read !== undefined || patch.write !== undefined) {
+          this._setValidationError("系统 Relay 只支持启用或停用。");
+          return false;
+        }
+        this.disabledRelays = setSystemRelayEnabled(url, patch.enabled);
+        if (!patch.enabled) disconnectRelay(url);
+        this._clearValidationError();
+        this.applySettings();
+        void import("@/services/accountMessageSync").then(({ restartAccountMessageSync }) => restartAccountMessageSync());
+        return true;
       }
       const next = this.settings.relays.map(item =>
         item.url === url && !item.deleted ? { ...item, ...patch } : item
