@@ -1,3 +1,5 @@
+import { connectAndroid } from "./androidChannel";
+export { AndroidChannel } from "./androidChannel";
 import { createChallenge, verifyAndConsumeChallenge } from "./auth";
 import { createDevicePair, pollDevicePair, offerDevicePair, deliverDevicePair, finishDevicePair } from "./devicePair";
 import { createMediaSession, createMediaSessions } from "./media";
@@ -60,6 +62,7 @@ export async function handleRequest(request: Request, env: Env) {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const path = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
   try {
+    if (path === "/api/push/android" && request.method === "GET") return await connectAndroid(request, env);
     if (isTilePath(path) && request.method === "GET") {
       return await handleTileRequest(request, path);
     }

@@ -1,3 +1,4 @@
+import { deviceStorage } from "@/services/deviceStorage";
 import { createApp } from "vue";
 import { startupMark } from "@/utils/debugLog";
 import { createPinia } from "pinia";
@@ -29,6 +30,19 @@ function isNativeContainer() {
     Capacitor?: { isNativePlatform?: () => boolean };
   }).Capacitor;
   return capacitor?.isNativePlatform?.() === true;
+}
+
+async function refreshAndroidPush(endpoint: string) {
+  const keys = useKeyStore();
+  const account = keys.pkHex;
+  if (!account || !keys.isUnlocked || deviceStorage.getItem(`hainei_push_endpoint_${account}`) === endpoint) return;
+  const { syncPushAuthorizationPolicy, pushEnabledForAccount } = await import("./services/pushNotifications");
+  if (!pushEnabledForAccount(account)) return;
+  const { useFriendshipsStore } = await import("./stores/friendships");
+  const friends = useFriendshipsStore();
+  if (friends.loadedFor !== account || !friends.authorizationReady) await friends.load(account);
+  if (keys.pkHex === account && keys.isUnlocked) await syncPushAuthorizationPolicy(account,
+    friends.records.filter(r => r.state === "accepted").map(r => r.peerPubkey), keys.signEvent.bind(keys));
 }
 
 function registerServiceWorkerNow() {
@@ -123,6 +137,11 @@ async function bootstrap() {
   // Ordinary tab changes/taps must never play the unmuted silent PCM prime:
   // iOS can pause background music even when the audio samples are all zero.
   installIncomingRingtoneActivation();
+  if (isNativeContainer()) {
+    void import("./services/androidPush")
+      .then(({ listenForAndroidPush }) => listenForAndroidPush(() => { void router.push("/conversations"); }, refreshAndroidPush))
+      .catch(() => console.warn("Android push listener unavailable"));
+  }
   installResumeRecovery({
     isBusy: () => useCallStore().phase !== "idle" || useUIStore().showPostEditor,
   });

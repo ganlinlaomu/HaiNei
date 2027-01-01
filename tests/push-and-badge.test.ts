@@ -4,6 +4,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 import { handleRequest } from "../worker/src/index";
 import {
   createVapidHeaders,
+  savePushSubscription, testOwnPush,
   encryptPushPayload,
   GENERIC_PUSH_PAYLOAD,
   MESSAGE_PUSH_PAYLOAD,
@@ -15,6 +16,7 @@ import {
 } from "../worker/src/push";
 import {
   enablePushNotifications,
+  disablePushNotifications, testPushNotification,
   pushEnabledForAccount,
   pushServiceErrorMessage,
   resolvePushWorkerBaseUrl,
@@ -327,6 +329,102 @@ afterEach(() => {
 });
 
 describe("privacy-preserving push and badge", () => {
+  it("routes only a generic type to the recipient's Android channel", async () => {
+    const db = new PushD1();
+    const env = pushEnv(db, false);
+    const endpoint = "android:" + "c".repeat(64);
+    const send = vi.fn(async () => new Response(null, { status: 202 }));
+    env.ANDROID_PUSH = { getByName: vi.fn(() => ({ fetch: send })) };
+    await savePushSubscription(env, OTHER, { endpoint });
+    authorize(db);
+    expect((await triggerGenericPush(env, ACCOUNT, [OTHER], "message", MESSAGE_ID)).sent).toBe(1);
+    expect(env.ANDROID_PUSH.getByName).toHaveBeenCalledWith(OTHER + ":" + endpoint);
+    expect(await send.mock.calls[0][0].text()).toBe("message");
+    const denied = await handleRequest(new Request("https://app.test/api/push/android", {
+      headers: { Upgrade: "websocket", "X-Device": endpoint },
+    }), env);
+    expect(denied.status).toBe(401);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("delivers generic Android notifications without VAPID and expires only unregistered tokens", async () => {
+    const db = new PushD1();
+    const env = pushEnv(db, false);
+    const token = "a".repeat(22) + ":" + "b".repeat(140);
+    const endpoint = "fcm:" + token;
+    await expect(savePushSubscription(env, OTHER, { endpoint })).rejects.toThrow("fcm_not_configured");
+    const pair = await crypto.subtle.generateKey({
+      name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256",
+    }, true, ["sign", "verify"]);
+    const bytes = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+    env.FCM_SERVICE_ACCOUNT = JSON.stringify({
+      client_email: "worker@example.test", project_id: "hainei-test",
+      private_key: "-----BEGIN PRIVATE KEY-----\n" + btoa(String.fromCharCode(...bytes)) + "\n-----END PRIVATE KEY-----",
+    });
+    await expect(savePushSubscription(env, OTHER, { endpoint: "fcm:https://example.test" })).rejects.toThrow();
+    await savePushSubscription(env, OTHER, { endpoint });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ access_token: "access", expires_in: 3600 }))
+      .mockResolvedValueOnce(Response.json({ name: "sent" }))
+      .mockResolvedValueOnce(Response.json({ error: {} }, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ error: { details: [{ errorCode: "UNREGISTERED" }] } }, { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await triggerGenericPush(env, ACCOUNT, [OTHER], "message", MESSAGE_ID);
+    expect(fetchMock).not.toHaveBeenCalled();
+    authorize(db);
+    const result = await triggerGenericPush(env, ACCOUNT, [OTHER], "message", MESSAGE_ID,
+      [{ recipient: OTHER, eventId: SECOND_MESSAGE_ID, relays: ["wss://relay.test"] }]);
+    expect(result.sent).toBe(1);
+    const [url, init] = fetchMock.mock.calls[1];
+    expect(url).toBe("https://fcm.googleapis.com/v1/projects/hainei-test/messages:send");
+    expect(init.headers.Authorization).toBe("Bearer access");
+    expect(JSON.parse(init.body).message).toEqual({
+      token, notification: { title: "HaiNei", body: "你有新的私信消息" },
+      android: { priority: "HIGH", ttl: "60s", notification: { channel_id: "hainei_message", default_sound: true } },
+    });
+    expect((await testOwnPush(env, OTHER, endpoint)).failed).toBe(1);
+    expect(db.subscriptions.size).toBe(1);
+    expect((await testOwnPush(env, OTHER, endpoint)).expired).toBe(1);
+    expect(db.subscriptions.size).toBe(0);
+  });
+
+  it("registers, tests and detaches a native device without browser notification APIs", async () => {
+    vi.stubEnv("VITE_ANDROID_FCM", "true");
+    vi.stubGlobal("window", { location: { origin: "https://app.test" }, Capacitor: {
+      isNativePlatform: () => true, getPlatform: () => "android", isPluginAvailable: () => true,
+    } });
+    const listeners = new Map();
+    const token = "a".repeat(22) + ":" + "b".repeat(140);
+    const plugin = {
+      addListener: async (name, cb) => { listeners.set(name, cb); return { remove: () => listeners.delete(name) }; },
+      checkPermissions: async () => ({ receive: "prompt" }),
+      requestPermissions: vi.fn(async () => ({ receive: "granted" })),
+      register: async () => listeners.get("registration")({ value: token }),
+      createChannel: vi.fn(),
+    };
+    vi.doMock("@capacitor/push-notifications", () => ({ PushNotifications: plugin }));
+    const post = vi.fn()
+      .mockResolvedValueOnce(Response.json({ presenceToken: "t".repeat(43) }))
+      .mockResolvedValueOnce(Response.json({ subscriptionsFound: 1, sent: 1 }))
+      .mockResolvedValueOnce(Response.json({}));
+    vi.stubGlobal("fetch", post);
+    const sign = async event => ({ ...event, pubkey: ACCOUNT, id: "id", sig: "sig" }) as any;
+    try {
+      await enablePushNotifications(ACCOUNT, sign, [OTHER]);
+      expect(listeners.size).toBe(0);
+      expect(plugin.requestPermissions).toHaveBeenCalledOnce();
+      expect(plugin.createChannel).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(post.mock.calls[0][1].body).subscription).toEqual({ endpoint: "fcm:" + token });
+      await testPushNotification(ACCOUNT, sign);
+      await disablePushNotifications(ACCOUNT, sign);
+      expect(post.mock.calls.map(call => new URL(call[0]).pathname)).toEqual(["/api/push/sync", "/api/push/test", "/api/push/unsubscribe"]);
+      expect(pushEnabledForAccount(ACCOUNT)).toBe(false);
+    } finally {
+      vi.doUnmock("@capacitor/push-notifications");
+      vi.unstubAllEnvs();
+    }
+  });
+
   function addSubscription(db: PushD1, endpoint = "https://web.push.apple.com/QWxhZGRpbjpvcGVuIHNlc2FtZQ") {
     const row = { account_pubkey: OTHER, endpoint, p256dh: subscriptionPublicKey, auth: subscriptionAuth };
     db.subscriptions.set(`${OTHER}|${endpoint}`, row);

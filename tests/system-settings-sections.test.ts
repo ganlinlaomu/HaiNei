@@ -23,10 +23,10 @@ describe("system settings sections", () => {
     expect(await render(DataSaverSection)).toContain("数据使用 / Data Saver");
   });
 
-  it("shows the native placeholder instead of Web Push controls in the APK", async () => {
+  it("explains missing Android configuration without offering browser controls", async () => {
     const native = await render(PushSection, { isNativeApp: true });
     expect(native).toContain("后台推送 / Android Push");
-    expect(native).toContain("原生 Push 待启用");
+    expect(native).toContain("此版本未配置 Android 推送");
     expect(native).not.toContain("开启推送");
   });
 
