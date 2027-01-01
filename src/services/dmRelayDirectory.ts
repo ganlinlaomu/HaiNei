@@ -2,7 +2,7 @@ import type { EventTemplate, NostrEvent, VerifiedEvent } from "nostr-tools";
 import { verifySignedEvent } from "@/nostr/messaging/protocol/common";
 import { dmRelayDirectoryRepository } from "@/repositories/dmRelayDirectoryRepository";
 import { replaceableEventOutboxRepository } from "@/repositories/replaceableEventOutboxRepository";
-import { DEFAULT_RELAY_URLS, normalizeRelayUrl } from "@/services/connectionSettings";
+import { DEFAULT_RELAY_URLS, isRelayDisabled, normalizeRelayUrl } from "@/services/connectionSettings";
 import { nostrClient } from "@/services/nostrClient";
 import { logger } from "@/utils/logger";
 
@@ -58,7 +58,7 @@ export function advertisedDmRelays() {
 
 /** Old versions find a 10050 on the default relays (relay-jp is their shared lookup point). */
 function publicationRelays() {
-  return uniqueRelays(DEFAULT_RELAY_URLS);
+  return uniqueRelays(DEFAULT_RELAY_URLS).filter(url => !isRelayDisabled(url));
 }
 
 function relayStoredEvent(result: { ok: boolean; reason?: unknown }) {

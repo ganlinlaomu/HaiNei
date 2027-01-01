@@ -1,3 +1,4 @@
+import { isRelayDisabled } from "@/services/connectionSettings";
 import { Negentropy, NegentropyStorageVector } from "nostr-tools-nip77";
 
 type SocketLike = {
@@ -28,6 +29,7 @@ export function negentropyMissingIds(
   local: Array<{ id: string; createdAt: number }>,
   options: NegentropyOptions = {},
 ): Promise<string[] | null> {
+  if (isRelayDisabled(url)) return Promise.resolve(null);
   return new Promise(resolve => {
     let settled = false;
     let socket: SocketLike | null = null;

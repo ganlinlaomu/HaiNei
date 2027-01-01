@@ -11,7 +11,7 @@
         </div>
       </div>
     </summary>
-    <p class="section-detail">海内自带的服务器始终开启，保证你和好友之间至少有一条共同的通道；也可以添加自己的服务器作为备用。</p>
+    <p class="section-detail">系统服务器可在本机单独停用，停用后不再连接或重试。请与好友至少保留一个共同启用的服务器，否则可能收不到消息。</p>
 
     <form class="add-form" @submit.prevent="addRelay">
       <input
@@ -53,13 +53,12 @@
         <div v-if="relay.lastConnectedAt" class="relay-last-seen">最近连接：{{ formatTimestamp(relay.lastConnectedAt) }}</div>
 
         <div class="control-row">
+          <label><input type="checkbox" :checked="relay.enabled" @change="toggleRelay(relay, 'enabled', $event)" />启用</label>
           <template v-if="!isBuiltinRelay(relay)">
-            <label><input type="checkbox" :checked="relay.enabled" @change="toggleRelay(relay, 'enabled', $event)" />启用</label>
             <label><input type="checkbox" :checked="relay.read" @change="toggleRelay(relay, 'read', $event)" />读取</label>
             <label><input type="checkbox" :checked="relay.write" @change="toggleRelay(relay, 'write', $event)" />写入</label>
           </template>
-          <span v-else class="system-relay-lock">系统固定 · Read / Write</span>
-          <button class="text-button" type="button" @click="reconnect(relay.url)">重连</button>
+          <button v-if="relay.enabled" class="text-button" type="button" @click="reconnect(relay.url)">重连</button>
         </div>
       </article>
     </div>
@@ -138,5 +137,5 @@ function reconnect(url: string) {
 <style scoped src="./systemSettingsSection.css"></style>
 <style scoped>
 .relay-last-seen{margin-top:8px;color:var(--fg-64748b);font-size:.7rem}
-.system-relay-lock{color:var(--fg-64748b);font-size:.76rem;font-weight:600}
+
 </style>

@@ -3,7 +3,7 @@ import { useCallStore, type CallEndReason } from "@/stores/call";
 import { useKeyStore } from "@/stores/keys";
 import { useFriendshipsStore } from "@/stores/friendships";
 import { sendDirectMessage, sendFastControl } from "@/nostr/messaging/service";
-import { DEFAULT_RELAY_URLS } from "@/services/connectionSettings";
+import { signalingRelayConfig } from "@/services/connectionSettings";
 import { refreshNearbyRelaySockets } from "@/services/nearbyTransfer";
 import { turnIceServers } from "@/services/relaySession";
 import { debugLog, startupMark } from "@/utils/debugLog";
@@ -851,7 +851,7 @@ async function joinCallRoom(session: CallSession, roomId: string, secret: string
   const created: Room = joinRoom({
     appId: CALL_APP_ID,
     password: secret,
-    relayConfig: { urls: [...DEFAULT_RELAY_URLS], redundancy: DEFAULT_RELAY_URLS.length },
+    relayConfig: signalingRelayConfig(),
     rtcConfig: { iceServers: [...STUN, ...turn] },
   }, roomId, {
     onJoinError: ({ error }) => {

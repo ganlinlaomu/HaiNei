@@ -51,7 +51,7 @@
 
     <section class="card-panel dm-inbox-panel">
       <div class="section-title"><h3>私信 Relay</h3><span>kind 10050 {{ dmInboxStatusLabel }}</span></div>
-      <p class="empty">私信、点赞、评论、回执等所有 gift wrap 都发到「默认 Relay + 写入 Relay」，从「默认 Relay + 读取 Relay」接收；发送时不查询对方的 kind 10050。kind 10050 仍发布为默认 Relay（下方列表），只为让旧版海内发来的消息落在这里会读的 Relay 上。</p>
+      <p class="empty">私信、点赞、评论、回执等所有 gift wrap 都发到「已启用的默认 Relay + 写入 Relay」，从「已启用的默认 Relay + 读取 Relay」接收；发送时不查询对方的 kind 10050。kind 10050 仍发布为默认 Relay（下方列表），只为让旧版海内发来的消息落在这里会读的 Relay 上。</p>
       <div class="send-meta">
         <span>发送：</span><span v-for="relay in dmRoutes.send" :key="`s-${relay}`">{{ relay }}</span>
       </div>

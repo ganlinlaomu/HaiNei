@@ -287,16 +287,22 @@ describe("settings session isolation", () => {
     expect(store.mediaHealth[mediaServerId("blossom", URL)]).toBeUndefined();
   });
 
-  it("keeps every system Relay permanently enabled for read and write", () => {
+  it("keeps system relay opt-outs local across reloads without changing sync data", () => {
     const store = activate(A);
     for (const url of DEFAULT_RELAY_URLS) {
-      expect(store.updateRelay(url, { enabled: false })).toBe(false);
-      expect(store.validationError).toContain("系统 Relay");
+      expect(store.updateRelay(url, { enabled: false })).toBe(true);
+      expect(store.relayList.find(item => item.url === url)?.enabled).toBe(false);
+      expect(store.activeRelays.some(item => item.url === url)).toBe(false);
       expect(store.updateRelay(url, { read: false })).toBe(false);
       expect(store.updateRelay(url, { write: false })).toBe(false);
-      expect(store.relayList.find(item => item.url === url)).toMatchObject({
-        source: "default", enabled: true, read: true, write: true
-      });
+      expect(store.settings.relays.find(item => item.url === url)?.enabled).toBe(true);
+    }
+    setActivePinia(createPinia());
+    const restored = activate(A);
+    expect(restored.activeRelays).toEqual([]);
+    for (const url of DEFAULT_RELAY_URLS) {
+      expect(restored.updateRelay(url, { enabled: true })).toBe(true);
+      expect(restored.activeRelays.some(item => item.url === url)).toBe(true);
     }
   });
 
