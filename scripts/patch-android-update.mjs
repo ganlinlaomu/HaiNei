@@ -227,7 +227,9 @@ if (!manifest.includes("android.permission.REQUEST_INSTALL_PACKAGES")) {
 }
 // Sending a location from a chat: the WebView's geolocation prompt
 // (Capacitor's WebChromeClient) needs these declared to ask at runtime.
-for (const permission of ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "POST_NOTIFICATIONS", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_REMOTE_MESSAGING"]) {
+const locationPermissions = ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"];
+const pushPermissions = ["POST_NOTIFICATIONS", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_REMOTE_MESSAGING"];
+for (const permission of [...locationPermissions, ...pushPermissions]) {
   if (!manifest.includes(`android.permission.${permission}`)) {
     manifest = manifest.replace(
       "<application",
