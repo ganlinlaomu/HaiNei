@@ -1,3 +1,5 @@
+import { androidChannel } from "./androidChannel";
+import { firebaseAccount, sendFcm } from "./fcm";
 import { verifyEvent } from "nostr-tools";
 import type { NostrEvent } from "nostr-tools";
 import { HttpError, integerSetting, type Env } from "./types";
@@ -285,6 +287,7 @@ export async function createVapidHeaders(config: VapidConfig, endpoint: string, 
 }
 
 function endpointHost(endpoint: string) {
+  if (endpoint.startsWith("fcm:")) return "fcm.googleapis.com";
   try {
     return new URL(endpoint).hostname;
   } catch {
@@ -320,6 +323,8 @@ function isIpLiteral(hostname: string) {
 function validatedPushEndpoint(env: Env, value: unknown) {
   const raw = typeof value === "string" ? value.trim() : "";
   if (!raw || raw.length > MAX_PUSH_ENDPOINT_LENGTH) throw new HttpError(400, "invalid_push_subscription");
+  if (/^android:[0-9a-f]{64}$/.test(raw)) return raw;
+  if (/^fcm:[A-Za-z0-9_-]{10,}:[A-Za-z0-9_-]{40,}$/.test(raw)) return raw;
   let url: URL;
   try { url = new URL(raw); } catch { throw new HttpError(400, "invalid_push_subscription"); }
   if (
@@ -347,6 +352,14 @@ function pushConfig(env: Env): VapidConfig {
 function parseSubscription(env: Env, value: unknown) {
   const item = value as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
   const endpoint = validatedPushEndpoint(env, item?.endpoint);
+  if (endpoint.startsWith("android:")) {
+    if (!env.ANDROID_PUSH) throw new HttpError(503, "android_push_unavailable");
+    return { endpoint, p256dh: "", auth: "" };
+  }
+  if (endpoint.startsWith("fcm:")) {
+    firebaseAccount(env);
+    return { endpoint, p256dh: "", auth: "" };
+  }
   const p256dh = typeof item?.keys?.p256dh === "string" ? item.keys.p256dh.trim() : "";
   const auth = typeof item?.keys?.auth === "string" ? item.keys.auth.trim() : "";
   try {
@@ -804,7 +817,6 @@ async function deliverPushRows(
   hints: WorkerEncryptedPushHint[] = [],
   pushPayload: typeof MESSAGE_PUSH_PAYLOAD | typeof CALL_PUSH_PAYLOAD = MESSAGE_PUSH_PAYLOAD,
 ) {
-  const config = pushConfig(env);
   const timeoutMs = integerSetting(env.PUSH_FETCH_TIMEOUT_MS, 8000, 1000, 30000);
 
   const recipientLimit = integerSetting(env.PUSH_TRIGGER_PER_MINUTE_PER_RECIPIENT, 30, 5, 600);
@@ -834,45 +846,54 @@ async function deliverPushRows(
       await recipientBudget;
       await consumeRateLimit(env, `push:device:${reservation.endpointHash.slice(0, 24)}`, deviceLimit, 60, now);
 
-      const basePayload = {
-        ...pushPayload,
-        accountScope: await sha256Hex(row.account_pubkey),
-        notificationId: await sha256Hex(`${row.auth}:${senderPubkey}:${messageId}`),
-      };
-      const matching = hints.find(hint => hint.recipient === row.account_pubkey);
-      const hint = matching && {
-        eventId: matching.eventId,
-        relays: matching.relays,
-        ...(matching.event ? { event: matching.event } : {}),
-      };
-      // Account for Web Push framing and UTF-8 content. Always retain the
-      // small exact-ID route when the encrypted event exceeds push capacity.
-      let packed = { ...basePayload, ...(hint ? { hint } : {}) };
-      if (hint?.event && encoder.encode(JSON.stringify(packed)).length > 3_400) {
-        packed = { ...basePayload, hint: { eventId: hint.eventId, relays: hint.relays } };
-      }
-      const [body, vapidHeaders] = await Promise.all([
-        encryptPushPayload(JSON.stringify(packed), row.p256dh, row.auth),
-        createVapidHeaders(config, row.endpoint),
-      ]);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       let response: Response;
       try {
-        response = await fetch(row.endpoint, {
-          method: "POST",
-          redirect: "manual",
-          signal: controller.signal,
-          headers: {
-            ...vapidHeaders,
-            "Content-Encoding": "aes128gcm",
-            "Content-Type": "application/octet-stream",
-            TTL: "60",
-            // A ringing call is worthless a minute later; ask for prompt delivery.
-            ...(pushPayload.type === "call" ? { Urgency: "high" } : {}),
-          },
-          body: arrayBuffer(body),
-        });
+        if (row.endpoint.startsWith("android:")) {
+          response = await androidChannel(env, row.account_pubkey, row.endpoint).fetch(new Request("https://internal/send", {
+            method: "POST", body: pushPayload.type, signal: controller.signal,
+          }));
+        } else if (row.endpoint.startsWith("fcm:")) {
+          response = await sendFcm(env, row.endpoint, pushPayload, controller.signal);
+        } else {
+          const config = pushConfig(env);
+          const basePayload = {
+            ...pushPayload,
+            accountScope: await sha256Hex(row.account_pubkey),
+            notificationId: await sha256Hex(`${row.auth}:${senderPubkey}:${messageId}`),
+          };
+          const matching = hints.find(hint => hint.recipient === row.account_pubkey);
+          const hint = matching && {
+            eventId: matching.eventId,
+            relays: matching.relays,
+            ...(matching.event ? { event: matching.event } : {}),
+          };
+          // Account for Web Push framing and UTF-8 content. Always retain the
+          // small exact-ID route when the encrypted event exceeds push capacity.
+          let packed = { ...basePayload, ...(hint ? { hint } : {}) };
+          if (hint?.event && encoder.encode(JSON.stringify(packed)).length > 3_400) {
+            packed = { ...basePayload, hint: { eventId: hint.eventId, relays: hint.relays } };
+          }
+          const [body, vapidHeaders] = await Promise.all([
+            encryptPushPayload(JSON.stringify(packed), row.p256dh, row.auth),
+            createVapidHeaders(config, row.endpoint),
+          ]);
+          response = await fetch(row.endpoint, {
+            method: "POST",
+            redirect: "manual",
+            signal: controller.signal,
+            headers: {
+              ...vapidHeaders,
+              "Content-Encoding": "aes128gcm",
+              "Content-Type": "application/octet-stream",
+              TTL: "60",
+              // A ringing call is worthless a minute later; ask for prompt delivery.
+              ...(pushPayload.type === "call" ? { Urgency: "high" } : {}),
+            },
+            body: arrayBuffer(body),
+          });
+        }
       } finally {
         clearTimeout(timer);
       }
@@ -908,7 +929,7 @@ async function deliverPushRows(
       missed.add(row.account_pubkey);
       console.error({
         endpointHost: host,
-        message: safePushErrorMessage(error, [row.endpoint, row.p256dh, row.auth, config.privateKey]),
+        message: row.endpoint.startsWith("fcm:") ? "FCM delivery failed" : safePushErrorMessage(error, [row.endpoint, row.p256dh, row.auth, env.VAPID_PRIVATE_KEY || ""]),
       });
     }
   });

@@ -14,17 +14,19 @@
     <p class="section-detail">推送用于消息与来电提醒，显示“你有新的私信消息”或“你有一个语音来电”，不会包含好友名称、消息内容或图片信息。</p>
     <div class="account-row">
       <span class="small">{{ pushHelpText }}</span>
-      <button v-if="!isNativeApp" class="btn btn-secondary" type="button" :disabled="pushBusy || pushHealth === 'checking' || !pushSupported" @click="togglePush">
+      <button v-if="!isNativeApp || pushSupported" class="btn btn-secondary" type="button" :disabled="pushBusy || pushHealth === 'checking' || !pushSupported" @click="togglePush()">
         {{ pushBusy ? "处理中…" : pushEnabled && pushHealth === "error" ? "修复推送" : pushEnabled ? "关闭推送" : "开启推送" }}
       </button>
-      <span v-else class="pill pending">原生 Push 待启用</span>
-      <button v-if="!isNativeApp && pushEnabled" class="btn btn-secondary" type="button" :disabled="pushBusy || pushHealth === 'checking'" @click="testCurrentPush">测试本机推送</button>
+      <button v-if="isNativeApp && pushSupported && pushEnabled && pushHealth === 'error'" class="btn btn-secondary" type="button" :disabled="pushBusy" @click="togglePush(true)">关闭推送</button>
+      <span v-if="isNativeApp && !pushSupported" class="pill pending">此版本未配置 Android 推送</span>
+      <button v-if="pushSupported && pushEnabled" class="btn btn-secondary" type="button" :disabled="pushBusy || pushHealth === 'checking'" @click="testCurrentPush">测试本机推送</button>
     </div>
     <p v-if="pushTestResult" class="section-detail" role="status">{{ pushTestResult }}</p>
   </details>
 </template>
 
 <script setup lang="ts">
+import { directAndroidPush } from "@/services/androidPush";
 import { computed, ref, watch } from "vue";
 import {
   disablePushNotifications,
@@ -47,10 +49,8 @@ const pushTestResult = ref("");
 const pushEnabled = ref(false);
 const pushHealth = ref<"idle" | "checking" | "ready" | "error">("idle");
 let verificationGeneration = 0;
-const pushSupported = !props.isNativeApp && supportsPushNotifications();
-const pushStatusText = computed(() => props.isNativeApp
-  ? "原生通知将在下一阶段启用"
-  : !pushSupported
+const pushSupported = supportsPushNotifications();
+const pushStatusText = computed(() => !pushSupported
     ? "不支持"
     : pushEnabled.value
       ? pushHealth.value === "checking"
@@ -60,7 +60,8 @@ const pushStatusText = computed(() => props.isNativeApp
           : "已开启 · 推送可用"
       : "未开启");
 const pushHelpText = computed(() => props.isNativeApp
-  ? "Android APK 已禁用 PWA Service Worker；后续将接入原生 Push 与 Badge。"
+  ? directAndroidPush ? "无需 Google Play 服务。开启后显示常驻通知，请允许后台运行。系统省电限制可能导致提醒延迟。"
+    : "需要 Google Play 服务和系统通知权限，可在 Android 设置中分别管理私信和来电提醒。"
   : pushSupported ? "需要你主动授权浏览器通知权限" : "当前浏览器不支持 Web Push");
 
 async function acceptedSenders(account: string) {
@@ -126,12 +127,12 @@ async function testCurrentPush() {
   }
 }
 
-async function togglePush() {
+async function togglePush(disable = false) {
   const account = keyStore.pkHex;
   if (!account || pushBusy.value) return;
   pushBusy.value = true;
   try {
-    const repair = pushEnabled.value && pushHealth.value === "error";
+    const repair = !disable && pushEnabled.value && pushHealth.value === "error";
     if (pushEnabled.value && !repair) await disablePushNotifications(account, event => keyStore.signEvent(event));
     else {
       await enablePushNotifications(account, event => keyStore.signEvent(event), await acceptedSenders(account));

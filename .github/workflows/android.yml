@@ -83,6 +83,18 @@ jobs:
               ;;
           esac
 
+      - name: Prepare Android Firebase configuration
+        env:
+          GOOGLE_SERVICES_BASE64: ${{ secrets.HAINEI_GOOGLE_SERVICES_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_BASE64" | base64 --decode > "$RUNNER_TEMP/google-services.json"
+            jq -e 'any(.client[]; .client_info.android_client_info.package_name == "cafe.aso.hainei")' "$RUNNER_TEMP/google-services.json" >/dev/null
+            echo "VITE_ANDROID_FCM=true" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Using native Android background connection without Google Play services"
+          fi
+
       - name: Build HaiNei web app
         run: npm run build
 
@@ -92,7 +104,6 @@ jobs:
           printf '{"private":true}' > .capacitor-ci/package.json
           npm install --prefix .capacitor-ci --package-lock=false @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8
           mkdir -p node_modules/@capacitor
-          ln -sfn "$PWD/.capacitor-ci/node_modules/@capacitor/core" node_modules/@capacitor/core
           ln -sfn "$PWD/.capacitor-ci/node_modules/@capacitor/cli" node_modules/@capacitor/cli
           ln -sfn "$PWD/.capacitor-ci/node_modules/@capacitor/android" node_modules/@capacitor/android
 
@@ -109,6 +120,9 @@ jobs:
       - name: Generate Android project
         run: |
           ./.capacitor-ci/node_modules/.bin/cap add android
+          if [ "$VITE_ANDROID_FCM" = "true" ]; then
+            cp "$RUNNER_TEMP/google-services.json" android/app/google-services.json
+          fi
           ./.capacitor-ci/node_modules/.bin/cap sync android
 
       - name: Prepare Android build metadata

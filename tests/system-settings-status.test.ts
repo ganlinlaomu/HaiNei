@@ -48,9 +48,9 @@ describe("System Settings status UX", () => {
   it("does not present browser Web Push controls inside the Capacitor Android shell", () => {
     expect(source).toContain('Capacitor?: { isNativePlatform?: () => boolean }');
     expect(source).toContain('后台推送 / {{ isNativeApp ? "Android Push" : "Web Push" }}');
-    expect(source).toContain('v-if="!isNativeApp"');
-    expect(source).toContain("原生 Push 待启用");
-    expect(source).toContain("Android APK 已禁用 PWA Service Worker");
+    expect(source).toContain('v-if="!isNativeApp || pushSupported"');
+    expect(source).toContain("此版本未配置 Android 推送");
+    expect(source).toContain("需要 Google Play 服务和系统通知权限");
   });
 
   it("shows how the current private key is protected on this device", () => {

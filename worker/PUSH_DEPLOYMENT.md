@@ -111,3 +111,28 @@ npm exec wrangler -- deploy --config worker/wrangler.toml
 客户端先保存待确认消息，立即用 keepalive 上报；失败会在下次前台状态心跳重试，切后台前先完成待确认消息。该过程独立于发给好友的已读回执设置。Service Worker 同时记录对应的通知 ID，处理已在途的旧推送并撤下该消息的现有通知，其他未读消息仍可提醒。
 
 发布后验证：前台读完私信立即退出不再补发；保留一条未读后退出仍提醒；先读后到达推送触发请求不会再提醒；断网阅读、恢复连接后确认重试；同账号其他设备仍正常提醒。已经交给系统的推送无法撤回，WebKit 对已处理推送沿用现有的短暂静音通知并关闭逻辑，仍需 iPhone 实测。
+
+## Android 正式版原生推送
+
+默认构建不需要 Google Play 服务。正式版 APK 在用户主动开启推送后，通过 Android 前台服务与现有 Worker 的 `/api/push/android` 保持加密连接。常驻通知显示连接状态。系统限制后台活动、强行停止或重启设备后可能需要重新打开应用。关闭推送会停止服务。
+
+先部署包含 AndroidChannel Durable Object 绑定和首次 SQLite 类迁移的 Worker，再发布 APK。无需配置 Firebase 或新增 D1 表。服务器校验现有设备状态令牌，每个账号和设备独享连接。断线期间每类只保留一个待提醒标记，私信有效期 24 小时，来电 30 秒。只传送提醒类型，应用从中继同步消息。安装后在「系统设置 → 后台推送」开启并测试，再退到后台检查好友私信和来电。
+
+### 可选的 FCM 构建
+
+设置以下两项凭据后重新构建可改用 Firebase Cloud Messaging HTTP v1，此模式需要设备有可用的 Google Play 服务。独立的 Android 6 GeckoView 兼容包不使用 Capacitor。浏览器继续使用 VAPID。
+
+1. 在 Firebase 项目注册 Android 应用 `cafe.aso.hainei`，下载客户端 `google-services.json`。将该文件的单行 Base64 放进 GitHub Actions 仓库 Secret `HAINEI_GOOGLE_SERVICES_BASE64`。工作流校验包名，构建前端时设置 `VITE_ANDROID_FCM=true`，并把文件放到生成的 `android/app/`。缺少配置时，APK 使用上述常驻连接。
+2. 在同一项目启用 Firebase Cloud Messaging API，给专用服务账号授予发送消息的权限。将服务账号 JSON 作为下列命令的标准输入。它包含私钥，只交给 Worker，不能放进客户端、Git 或日志。
+
+   ```sh
+   npm exec wrangler -- secret put FCM_SERVICE_ACCOUNT --config worker/wrangler.toml < /secure/path/service-account.json
+   npm exec wrangler -- deploy --config worker/wrangler.toml
+   ```
+
+3. 在 GitHub Actions 运行 Android APK 工作流，安装构建结果。进入「系统设置 → 后台推送」，开启并授权，点击「测试本机推送」。在系统通知设置中检查「私信消息」和「语音来电」渠道。
+4. 将应用退到后台，让已接受的好友分别发送私信和发起来电。确认锁屏只显示通用提醒，点按进入会话列表。再测试静音、关闭推送和切换账号。强行停止应用或禁用系统通知可能阻止投递。
+
+Android 与 Web 共用现有订阅表、授权、限流、前台延迟和去重逻辑，无需新增迁移。`fcm:` 开头的设备标识只用作 FCM 目标，不能当作 URL 请求。不要记录完整设备令牌。FCM 只收到通用提醒，打开应用后由应用同步消息。设备令牌变更时重新登记，进程关闭期间的令牌变更在下次账号解锁时同步。
+
+参考 [Firebase 服务端授权](https://firebase.google.com/docs/cloud-messaging/auth-server) 和 [FCM 错误代码](https://firebase.google.com/docs/cloud-messaging/error-codes)。

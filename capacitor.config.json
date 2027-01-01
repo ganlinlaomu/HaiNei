@@ -2,6 +2,7 @@
   "appId": "cafe.aso.hainei",
   "appName": "海内",
   "webDir": "dist",
+  "plugins": { "PushNotifications": { "presentationOptions": ["alert", "sound"] } },
   "android": {
     "allowMixedContent": false
   }

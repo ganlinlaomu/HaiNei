@@ -19,6 +19,7 @@ export interface QueueBinding<T = unknown> {
 }
 
 export interface Env {
+  ANDROID_PUSH?: { getByName(name: string): ServiceBinding };
   DB: D1Database;
   BLOSSOM: ServiceBinding;
   /** Cloudflare refuses Worker-to-Worker fetches over the same account's workers.dev URLs (404). */
@@ -46,6 +47,7 @@ export interface Env {
   MAX_FILE_SIZE_BYTES?: string;
   DAILY_UPLOAD_COUNT?: string;
   DAILY_UPLOAD_BYTES?: string;
+  FCM_SERVICE_ACCOUNT?: string;
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;

@@ -47,6 +47,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(HaiNeiUpdaterPlugin.class);
+        registerPlugin(HaiNeiPushPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
@@ -210,6 +211,13 @@ fs.writeFileSync(filePathsPath, `<?xml version="1.0" encoding="utf-8"?>
 </paths>
 `);
 
+const pushOrigin = new URL(process.env.VITE_HAINEI_WORKER_URL || "https://hainei-media.noster.workers.dev");
+if (pushOrigin.protocol !== "https:") throw new Error("Push requires HTTPS");
+for (const file of ["HaiNeiPushPlugin.java", "HaiNeiPushService.java"]) {
+  const java = fs.readFileSync(new URL("./android/" + file, import.meta.url), "utf8");
+  fs.writeFileSync(path.join(packageDir, file), java.replace("HAINEI_SOCKET_URL", "wss://" + pushOrigin.host + "/api/push/android"));
+}
+
 let manifest = fs.readFileSync(manifestPath, "utf8");
 if (!manifest.includes("android.permission.REQUEST_INSTALL_PACKAGES")) {
   manifest = manifest.replace(
@@ -219,7 +227,7 @@ if (!manifest.includes("android.permission.REQUEST_INSTALL_PACKAGES")) {
 }
 // Sending a location from a chat: the WebView's geolocation prompt
 // (Capacitor's WebChromeClient) needs these declared to ask at runtime.
-for (const permission of ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]) {
+for (const permission of ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "POST_NOTIFICATIONS", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_REMOTE_MESSAGING"]) {
   if (!manifest.includes(`android.permission.${permission}`)) {
     manifest = manifest.replace(
       "<application",
@@ -241,6 +249,17 @@ if (!manifest.includes(".fileprovider")) {
         </provider>
     </application>`
   );
+}
+if (!manifest.includes("firebase_messaging_auto_init_enabled")) {
+  manifest = manifest.replace("</application>", `
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />
+    </application>`);
+}
+if (!manifest.includes(".HaiNeiPushService")) {
+  manifest = manifest.replace("</application>", `
+        <service android:name=".HaiNeiPushService" android:exported="false" android:foregroundServiceType="remoteMessaging" />
+    </application>`);
 }
 fs.writeFileSync(manifestPath, manifest);
 
@@ -268,5 +287,8 @@ if (releaseSigning && !gradle.includes("HAINEI_RELEASE_SIGNING")) {
   );
 }
 
+if (!gradle.includes("com.squareup.okhttp3:okhttp:")) {
+  gradle += '\ndependencies { implementation "com.squareup.okhttp3:okhttp:4.12.0" }\n';
+}
 fs.writeFileSync(gradlePath, gradle);
 console.log(`Android updater patched: versionCode=${versionCode} versionName=${versionName} releaseSigning=${releaseSigning}`);

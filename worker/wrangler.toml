@@ -66,3 +66,11 @@ retry_delay = 30
 # RELAY_APP_URL lives in [vars] above; RELAY_APP_TOKEN must remain a secret.
 # npx wrangler secret put VAPID_PRIVATE_KEY --config worker/wrangler.toml
 # VAPID_PRIVATE_KEY must never be added to this file.
+
+[[durable_objects.bindings]]
+name = "ANDROID_PUSH"
+class_name = "AndroidChannel"
+
+[[migrations]]
+tag = "android-push-v1"
+new_sqlite_classes = ["AndroidChannel"]

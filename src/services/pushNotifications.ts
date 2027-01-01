@@ -1,3 +1,4 @@
+import { androidSubscription, controlDirectPush, nativeContainer, supportsAndroidPush } from "./androidPush";
 import type { EventTemplate, VerifiedEvent, NostrEvent } from "nostr-tools";
 import { deviceStorage } from "@/services/deviceStorage";
 import { debugLog, startupMark } from "@/utils/debugLog";
@@ -70,6 +71,7 @@ async function pushFetch(input: RequestInfo | URL, init: RequestInit, timeoutMes
 export function pushServiceErrorMessage(status: number, code: unknown, fallback: string) {
   const error = typeof code === "string" ? code : "";
   if (status === 404 || error === "not_found") return "推送服务尚未部署，请更新 HaiNei Worker";
+  if (error === "fcm_not_configured") return "服务器尚未配置 Android 推送";
   if (error === "push_not_configured") return "推送服务尚未配置 VAPID";
   if (error === "push_queue_unavailable") return "推送延迟队列尚未部署，请更新 HaiNei Worker";
   if (error === "push_subscription_limit") return "推送设备记录已达上限，请重新开启推送";
@@ -121,6 +123,7 @@ function reusableSubscription(subscription: PushSubscription, expected: Uint8Arr
 }
 
 export function supportsPushNotifications() {
+  if (nativeContainer()) return supportsAndroidPush();
   return typeof window !== "undefined"
     && "serviceWorker" in navigator
     && "PushManager" in window
@@ -133,8 +136,14 @@ export function pushEnabledForAccount(pubkey: string) {
 
 export async function enablePushNotifications(pubkey: string, signEvent: SignEvent, authorizedSenderPubkeys: string[] = []) {
   const enabledKey = `hainei_push_enabled_${pubkey.toLowerCase()}`;
-  deviceStorage.removeItem(enabledKey);
+  // Keep a previously registered Android endpoint removable if repair fails.
+  if (!nativeContainer()) deviceStorage.removeItem(enabledKey);
   if (!supportsPushNotifications()) throw new Error("当前浏览器不支持推送通知");
+  if (nativeContainer()) {
+    await syncRegisteredPush(await androidSubscription(true, deviceStorage.getItem(endpointKey(pubkey)) || ""), pubkey, signEvent, authorizedSenderPubkeys, true);
+    deviceStorage.setItem(enabledKey, "1");
+    return;
+  }
   if (Notification.permission === "denied") throw new Error("推送权限已被浏览器拒绝，请在系统设置中恢复");
   const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
   if (permission !== "granted") throw new Error("未授予推送权限");
@@ -231,7 +240,12 @@ async function runPushAuthorizationPolicySync(
   signEvent: SignEvent,
 ) {
   if (!pushEnabledForAccount(pubkey)) return false;
-  if (!supportsPushNotifications() || Notification.permission !== "granted") return false;
+  if (!supportsPushNotifications()) return false;
+  if (nativeContainer()) {
+    await syncRegisteredPush(await androidSubscription(false, deviceStorage.getItem(endpointKey(pubkey)) || ""), pubkey, signEvent, senderPubkeys);
+    return true;
+  }
+  if (Notification.permission !== "granted") return false;
 
   // The local opt-in flag can outlive a Worker/D1 redeploy. Re-register the
   // browser's existing subscription before refreshing the recipient policy so
@@ -270,7 +284,9 @@ const syncMetadataKey = (pubkey: string) => `hainei_push_sync_${pubkey.toLowerCa
 
 type PushSyncMetadata = { endpoint: string; policyHash: string; verifiedAt: number };
 
-function subscriptionEndpoint(subscription: PushSubscription) {
+type DeviceSubscription = Pick<PushSubscription, "endpoint" | "toJSON">;
+
+function subscriptionEndpoint(subscription: DeviceSubscription) {
   return subscription.endpoint || String(subscription.toJSON().endpoint || "");
 }
 
@@ -295,7 +311,7 @@ function readSyncMetadata(pubkey: string): PushSyncMetadata | null {
  * duplicate startup hooks never prompt a NIP-46 signer again.
  */
 async function syncRegisteredPush(
-  subscription: PushSubscription,
+  subscription: DeviceSubscription,
   pubkey: string,
   signEvent: SignEvent,
   senderPubkeys: string[],
@@ -309,7 +325,10 @@ async function syncRegisteredPush(
   const cached = readSyncMetadata(pubkey);
   if (!force && cached?.endpoint === endpoint && cached.policyHash === policyHash
     && Date.now() - cached.verifiedAt < PUSH_SYNC_COOLDOWN_MS
-    && !!deviceStorage.getItem(presenceTokenKey(pubkey))) return;
+    && !!deviceStorage.getItem(presenceTokenKey(pubkey))) {
+    await controlDirectPush(endpoint, deviceStorage.getItem(presenceTokenKey(pubkey))!);
+    return;
+  }
   const result = await authenticatedPost("/api/push/sync", {
     subscription: subscription.toJSON(),
     senderPubkeys: authorized,
@@ -320,6 +339,7 @@ async function syncRegisteredPush(
   deviceStorage.setItem(endpointKey(pubkey), endpoint);
   deviceStorage.setItem(presenceTokenKey(pubkey), presenceToken);
   deviceStorage.setItem(syncMetadataKey(pubkey), JSON.stringify({ endpoint, policyHash, verifiedAt: Date.now() }));
+  await controlDirectPush(endpoint, presenceToken);
 }
 
 /** Detach this device's endpoint from an outgoing account; keep the browser
@@ -327,11 +347,13 @@ async function syncRegisteredPush(
 export async function unsubscribeAccountPushOnExit(pubkey: string, signEvent: SignEvent) {
   if (!supportsPushNotifications()) return false;
   const savedEndpoint = deviceStorage.getItem(endpointKey(pubkey));
+  if (!savedEndpoint && nativeContainer()) return false;
   const endpoint = savedEndpoint || (await withTimeout(
     navigator.serviceWorker.ready, SERVICE_WORKER_TIMEOUT_MS, "service worker 未就绪",
   ).then(registration => registration.pushManager.getSubscription()))?.endpoint;
   if (!endpoint) return false;
   await authenticatedPost("/api/push/unsubscribe", { endpoint }, pubkey, signEvent);
+  await controlDirectPush(endpoint);
   deviceStorage.removeItem(endpointKey(pubkey));
   deviceStorage.removeItem(presenceTokenKey(pubkey));
   deviceStorage.removeItem(syncMetadataKey(pubkey));
@@ -342,10 +364,14 @@ export async function unsubscribeAccountPushOnExit(pubkey: string, signEvent: Si
 
 export async function disablePushNotifications(pubkey: string, signEvent: SignEvent) {
   if (!supportsPushNotifications()) return;
-  const registration = await navigator.serviceWorker.ready;
-  const subscription = await registration.pushManager.getSubscription();
-  if (subscription) {
-    await authenticatedPost("/api/push/unsubscribe", { endpoint: subscription.endpoint }, pubkey, signEvent);
+  if (nativeContainer()) {
+    await unsubscribeAccountPushOnExit(pubkey, signEvent);
+  } else {
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    if (subscription) {
+      await authenticatedPost("/api/push/unsubscribe", { endpoint: subscription.endpoint }, pubkey, signEvent);
+    }
   }
   deviceStorage.removeItem(`hainei_push_enabled_${pubkey.toLowerCase()}`);
   deviceStorage.removeItem(endpointKey(pubkey));
@@ -445,8 +471,7 @@ export async function acknowledgeCallNotification(
 ) {
   if (!/^[0-9a-f]{64}$/i.test(messageId) || !supportsPushNotifications()
     || !pushEnabledForAccount(pubkey) || document.visibilityState !== "visible" || !isCurrent()) return;
-  const registration = await withTimeout(navigator.serviceWorker.ready, SERVICE_WORKER_TIMEOUT_MS, "service worker 未就绪");
-  const subscription = await registration.pushManager.getSubscription();
+  const subscription = await currentSubscription(pubkey);
   if (!subscription || document.visibilityState !== "visible" || !isCurrent()) return;
   const payload = { endpoint: subscription.endpoint, senderPubkey, messageId };
   const cached = takeCallHandledChallenge(pubkey);
@@ -471,17 +496,25 @@ export async function acknowledgeCallNotification(
   startupMark("call_notification_handoff", { acknowledged: response?.acknowledged === true });
 }
 
-export async function testPushNotification(pubkey: string, signEvent: SignEvent) {
-  if (!supportsPushNotifications() || Notification.permission !== "granted") {
-    throw new Error("请先开启本机推送权限");
+async function currentSubscription(pubkey: string) {
+  if (nativeContainer()) {
+    const endpoint = deviceStorage.getItem(endpointKey(pubkey));
+    return endpoint ? { endpoint } : null;
   }
   const registration = await withTimeout(navigator.serviceWorker.ready, SERVICE_WORKER_TIMEOUT_MS, "service worker 未就绪");
-  const subscription = await withTimeout(registration.pushManager.getSubscription(), PUSH_SUBSCRIBE_TIMEOUT_MS, "读取本机推送订阅超时");
+  return withTimeout(registration.pushManager.getSubscription(), PUSH_SUBSCRIBE_TIMEOUT_MS, "读取本机推送订阅超时");
+}
+
+export async function testPushNotification(pubkey: string, signEvent: SignEvent) {
+  if (!supportsPushNotifications() || (!nativeContainer() && Notification.permission !== "granted")) {
+    throw new Error("请先开启本机推送权限");
+  }
+  const subscription = await currentSubscription(pubkey);
   if (!subscription) throw new Error("本机推送订阅已失效，请重新开启推送");
   const result = await authenticatedPost("/api/push/test", { endpoint: subscription.endpoint }, pubkey, signEvent);
   if (!result?.subscriptionsFound) throw new Error("服务器没有本机的推送订阅，请重新开启推送");
   if (result.expired) throw new Error("系统推送订阅已过期，请重新开启推送");
-  if (!result.sent) throw new Error("推送服务发送失败，请检查 Worker 日志中的 VAPID 或推送服务响应");
+  if (!result.sent) throw new Error("推送服务发送失败，请检查 Worker 日志中的推送服务响应");
   return "系统推送服务已接受测试通知；请确认本机是否弹出提醒。此结果不代表通知已经显示。";
 }
 
@@ -515,7 +548,7 @@ export function reportReadPushMessages(pubkey: string, messages: ReadPushMessage
 }
 
 async function syncReadPushMessagesToWorker(pubkey: string, messages: ReadPushMessage[]) {
-  if (!messages.length) return;
+  if (!messages.length || nativeContainer()) return;
   const registration = await withTimeout(navigator.serviceWorker.ready, SERVICE_WORKER_TIMEOUT_MS, "service worker 未就绪");
   const subscription = await withTimeout(registration.pushManager.getSubscription(), PUSH_SUBSCRIBE_TIMEOUT_MS, "读取本机推送订阅超时");
   const auth = subscription?.toJSON().keys?.auth;

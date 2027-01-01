@@ -1,7 +1,7 @@
 {
   "name": "closed-community-pwa",
-  "version": "0.1.238",
-  "releaseSummary": "已读私信不再重复提醒，取消本机延迟推送并在断网恢复后重试",
+  "version": "0.1.239",
+  "releaseSummary": "Android 新增原生私信与来电提醒，无需 Google Play 服务，可在系统设置中开启",
   "private": true,
   "scripts": {
     "postinstall": "node scripts/patch-trystero-nostr.js",
@@ -16,6 +16,8 @@
     "aozora:generate": "node scripts/generate-aozora-catalog.mjs"
   },
   "dependencies": {
+    "@capacitor/core": "^8.7.2",
+    "@capacitor/push-notifications": "^8.1.4",
     "@noble/ciphers": "0.5.3",
     "@noble/hashes": "1.3.1",
     "@zxing/library": "0.21.3",
