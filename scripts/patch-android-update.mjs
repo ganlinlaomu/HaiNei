@@ -48,7 +48,20 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(HaiNeiUpdaterPlugin.class);
         registerPlugin(HaiNeiPushPlugin.class);
+        registerPlugin(HaiNeiUnreadPlugin.class);
         super.onCreate(savedInstanceState);
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        HaiNeiUnread.setVisible(true);
+    }
+
+    @Override
+    public void onStop() {
+        HaiNeiUnread.setVisible(false);
+        super.onStop();
     }
 }
 `);
@@ -219,10 +232,18 @@ fs.writeFileSync(filePathsPath, `<?xml version="1.0" encoding="utf-8"?>
 
 const pushOrigin = new URL(process.env.VITE_HAINEI_WORKER_URL || "https://hainei-media.noster.workers.dev");
 if (pushOrigin.protocol !== "https:") throw new Error("Push requires HTTPS");
-for (const file of ["HaiNeiPushPlugin.java", "HaiNeiPushService.java"]) {
+for (const file of [
+  "HaiNeiPushPlugin.java",
+  "HaiNeiPushService.java",
+  "HaiNeiUnread.java",
+  "HaiNeiUnreadPlugin.java",
+  "HaiNeiUnreadWidget.java",
+]) {
   const java = fs.readFileSync(new URL("./android/" + file, import.meta.url), "utf8");
   fs.writeFileSync(path.join(packageDir, file), java.replace("HAINEI_SOCKET_URL", "wss://" + pushOrigin.host + "/api/push/android"));
 }
+
+fs.cpSync(new URL("./android/res/", import.meta.url), path.join(appRoot, "src", "main", "res"), { recursive: true });
 
 let manifest = fs.readFileSync(manifestPath, "utf8");
 if (!manifest.includes("android.permission.REQUEST_INSTALL_PACKAGES")) {
@@ -267,6 +288,16 @@ if (!manifest.includes("firebase_messaging_auto_init_enabled")) {
 if (!manifest.includes(".HaiNeiPushService")) {
   manifest = manifest.replace("</application>", `
         <service android:name=".HaiNeiPushService" android:exported="false" android:foregroundServiceType="remoteMessaging" />
+    </application>`);
+}
+if (!manifest.includes(".HaiNeiUnreadWidget")) {
+  manifest = manifest.replace("</application>", `
+        <receiver android:name=".HaiNeiUnreadWidget" android:exported="false" android:label="@string/hainei_unread_widget">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/hainei_unread_widget" />
+        </receiver>
     </application>`);
 }
 fs.writeFileSync(manifestPath, manifest);

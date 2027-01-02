@@ -1,9 +1,20 @@
+import { androidUnreadPlugin } from "@/services/androidUnread";
+
 export type BadgeNavigator = Navigator & {
   setAppBadge?: (count?: number) => Promise<void>;
   clearAppBadge?: () => Promise<void>;
 };
 
 let generation = 0;
+
+function syncNativeUnread(account: string, current: number, count?: number) {
+  const plugin = androidUnreadPlugin();
+  if (!plugin) return;
+  return accountScopeForBadge(account).then(scope => {
+    if (current === generation) return plugin.sync(count === undefined ? { scope } : { scope, count });
+  });
+}
+
 async function syncServiceWorkerBadgeState(count: number, target: BadgeNavigator, account: string, current: number) {
   const serviceWorker = target.serviceWorker;
   if (!serviceWorker) return;
@@ -25,6 +36,8 @@ export async function accountScopeForBadge(account: string) {
 
 export async function syncAppBadgeScope(account: string, target: BadgeNavigator = navigator as BadgeNavigator) {
   const current = ++generation;
+  const native = syncNativeUnread(account, current);
+  if (native) return native;
   const serviceWorker = target.serviceWorker;
   if (!serviceWorker) return;
   try {
@@ -39,6 +52,8 @@ export async function syncAppBadgeScope(account: string, target: BadgeNavigator 
 export async function syncAppBadge(count: number, target: BadgeNavigator = navigator as BadgeNavigator, account = "") {
   const current = ++generation;
   const normalized = Math.max(0, Math.floor(count));
+  const native = syncNativeUnread(account, current, normalized);
+  if (native) return native;
   // Notification account routing must not depend on optional badge permission.
   await Promise.all([
     syncServiceWorkerBadgeState(normalized, target, account, current),

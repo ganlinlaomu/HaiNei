@@ -79,6 +79,7 @@ import { useNotificationsStore } from "@/stores/notifications";
 import { useDirectMessagesStore } from "@/stores/directMessages";
 import { useCallStore } from "@/stores/call";
 import { installPushPresence } from "@/services/pushPresence";
+import { androidUnreadPlugin } from "@/services/androidUnread";
 import { accountBadgeCount, syncAppBadge, syncAppBadgeScope } from "@/utils/appBadge";
 import { installBackgroundLock } from "@/services/autoLock";
 import { reconcileForegroundFriendState } from "@/services/foregroundFriendStateSync";
@@ -100,6 +101,7 @@ export default defineComponent({
     let stopAutoLock: (() => void) | undefined;
     let stopForegroundResume: (() => void) | undefined;
     let stopActivityMonitor: (() => void) | undefined;
+    let unreadResumeTimer: ReturnType<typeof setTimeout> | undefined;
     const ui = useUIStore();
     const keys = useKeyStore();
     const notifications = useNotificationsStore();
@@ -291,6 +293,19 @@ export default defineComponent({
         // wait for foreground idle time so NIP-17 catch-up wins on app resume.
         reconcileFriendStateOnForeground();
         const resumedAccount = keys.pkHex;
+        if (reason !== "online" && androidUnreadPlugin()) {
+          clearTimeout(unreadResumeTimer);
+          // Give the foreground message sync time to reconcile the background estimate.
+          unreadResumeTimer = setTimeout(() => {
+            if (!resumedAccount || keys.pkHex !== resumedAccount || !keys.isUnlocked
+              || directMessages.loadedFor !== resumedAccount || directMessages.readStateRestorePhase !== "ready"
+              || document.visibilityState !== "visible") return;
+            void syncAppBadge(accountBadgeCount(
+              resumedAccount, notifications.loadedFor, notifications.unreadCount,
+              directMessages.loadedFor, directMessages.unreadCount,
+            ), undefined, resumedAccount).catch(() => undefined);
+          }, 4_000);
+        }
         scheduleBackgroundTask("foreground-bookmark-sync", () => {
           if (keys.pkHex === resumedAccount) reconcileBookmarksOnForeground(reason === "online");
         }, { priority: "idle", timeoutMs: 2_500 });
@@ -305,6 +320,7 @@ export default defineComponent({
     onBeforeUnmount(() => {
       stopAutoLock?.();
       stopForegroundResume?.();
+      clearTimeout(unreadResumeTimer);
       stopActivityMonitor?.();
       pushPresence?.stop();
       cancelBackgroundTask("preload-post-editor");

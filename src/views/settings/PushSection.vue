@@ -19,6 +19,7 @@
       </button>
       <button v-if="isNativeApp && pushSupported && pushEnabled && pushHealth === 'error'" class="btn btn-secondary" type="button" :disabled="pushBusy" @click="togglePush(true)">关闭推送</button>
       <span v-if="isNativeApp && !pushSupported" class="pill pending">此版本未配置 Android 推送</span>
+      <button v-if="unreadWidget" class="btn btn-secondary" type="button" @click="addUnreadWidget">添加未读小组件</button>
       <button v-if="pushSupported && pushEnabled" class="btn btn-secondary" type="button" :disabled="pushBusy || pushHealth === 'checking'" @click="testCurrentPush">测试本机推送</button>
     </div>
     <p v-if="pushTestResult" class="section-detail" role="status">{{ pushTestResult }}</p>
@@ -27,6 +28,7 @@
 
 <script setup lang="ts">
 import { directAndroidPush } from "@/services/androidPush";
+import { androidUnreadPlugin } from "@/services/androidUnread";
 import { withTimeout } from "@/utils/withTimeout";
 import { computed, ref, watch } from "vue";
 import {
@@ -51,6 +53,17 @@ const pushEnabled = ref(false);
 const pushHealth = ref<"idle" | "checking" | "ready" | "error">("idle");
 let verificationGeneration = 0;
 const pushSupported = supportsPushNotifications();
+const unreadWidget = props.isNativeApp ? androidUnreadPlugin() : undefined;
+
+async function addUnreadWidget() {
+  try {
+    if ((await unreadWidget?.requestPin())?.requested) return;
+  } catch {
+    // Some launchers only offer manual placement.
+  }
+  ui.addToast("长按桌面空白处，在小部件中添加「海内未读」", 4_000);
+}
+
 const pushStatusText = computed(() => !pushSupported
     ? "不支持"
     : pushEnabled.value
