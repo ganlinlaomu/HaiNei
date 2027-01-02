@@ -72,10 +72,15 @@ public class HaiNeiPushService extends Service {
                     if (socket != current || !manager.areNotificationsEnabled()) return;
                     boolean call = type.equals("call");
                     if (!call && !type.equals("message")) return;
-                    manager.notify(call ? 102 : 101, notification("hainei_" + type,
+                    NotificationCompat.Builder alert = notification("hainei_" + type,
                         call ? "你有一个语音来电" : "你有新的私信消息", true)
                         .setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH)
-                        .setDefaults(Notification.DEFAULT_ALL).setTimeoutAfter(call ? 30000 : 0).build());
+                        .setDefaults(Notification.DEFAULT_ALL).setTimeoutAfter(call ? 30000 : 0);
+                    int count = call ? 0 : HaiNeiUnread.incoming(HaiNeiPushService.this);
+                    if (count > 0) {
+                        alert.setNumber(count).setSubText(getString(R.string.hainei_unread_label, count));
+                    }
+                    manager.notify(call ? 102 : 101, alert.build());
                 });
             }
             @Override public void onFailure(WebSocket socket, Throwable error, Response response) {

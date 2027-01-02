@@ -1,0 +1,6 @@
+<resources>
+    <string name="hainei_unread_widget">海内未读</string>
+    <string name="hainei_unread_open">打开海内</string>
+    <string name="hainei_unread_count">海内，%1$d 条未读</string>
+    <string name="hainei_unread_label">%1$d 条未读</string>
+</resources>
