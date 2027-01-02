@@ -14,8 +14,8 @@
     <p class="section-detail">推送用于消息与来电提醒，显示“你有新的私信消息”或“你有一个语音来电”，不会包含好友名称、消息内容或图片信息。</p>
     <div class="account-row">
       <span class="small">{{ pushHelpText }}</span>
-      <button v-if="!isNativeApp || pushSupported" class="btn btn-secondary" type="button" :disabled="pushBusy || pushHealth === 'checking' || !pushSupported" @click="togglePush()">
-        {{ pushBusy ? "处理中…" : pushEnabled && pushHealth === "error" ? "修复推送" : pushEnabled ? "关闭推送" : "开启推送" }}
+      <button v-if="!isNativeApp || pushSupported" class="btn btn-secondary" type="button" :disabled="pushBusy || androidPushEnabling || pushHealth === 'checking' || !pushSupported" @click="togglePush()">
+        {{ pushBusy || androidPushEnabling ? "处理中…" : pushEnabled && pushHealth === "error" ? "修复推送" : pushEnabled ? "关闭推送" : "开启推送" }}
       </button>
       <button v-if="isNativeApp && pushSupported && pushEnabled && pushHealth === 'error'" class="btn btn-secondary" type="button" :disabled="pushBusy" @click="togglePush(true)">关闭推送</button>
       <span v-if="isNativeApp && !pushSupported" class="pill pending">此版本未配置 Android 推送</span>
@@ -32,6 +32,7 @@ import { androidUnreadPlugin } from "@/services/androidUnread";
 import { withTimeout } from "@/utils/withTimeout";
 import { computed, ref, watch } from "vue";
 import {
+  androidPushRegistrationInProgress,
   disablePushNotifications,
   enablePushNotifications,
   pushEnabledForAccount,
@@ -48,6 +49,7 @@ const keyStore = useKeyStore();
 const friendships = useFriendshipsStore();
 const ui = useUIStore();
 const pushBusy = ref(false);
+const androidPushEnabling = computed(() => androidPushRegistrationInProgress(keyStore.pkHex));
 const pushTestResult = ref("");
 const pushEnabled = ref(false);
 const pushHealth = ref<"idle" | "checking" | "ready" | "error">("idle");
@@ -66,6 +68,8 @@ async function addUnreadWidget() {
 
 const pushStatusText = computed(() => !pushSupported
     ? "不支持"
+    : androidPushEnabling.value
+      ? "正在注册本机推送"
     : pushEnabled.value
       ? pushHealth.value === "checking"
         ? "已开启 · 正在验证连接"
@@ -112,8 +116,14 @@ async function verifyPushRegistration(account: string) {
   }
 }
 
-watch(() => keyStore.pkHex, pk => {
+watch(() => [keyStore.pkHex, androidPushEnabling.value] as const, ([pk, enabling]) => {
   verificationGeneration++;
+  if (enabling) {
+    pushTestResult.value = "";
+    pushEnabled.value = pushEnabledForAccount(pk);
+    pushHealth.value = "checking";
+    return;
+  }
   if (pk) void verifyPushRegistration(pk);
   else {
     pushEnabled.value = false;
@@ -144,7 +154,7 @@ async function testCurrentPush() {
 
 async function togglePush(disable = false) {
   const account = keyStore.pkHex;
-  if (!account || pushBusy.value) return;
+  if (!account || pushBusy.value || androidPushEnabling.value) return;
   pushBusy.value = true;
   try {
     const repair = !disable && pushEnabled.value && pushHealth.value === "error";

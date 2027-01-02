@@ -6,6 +6,8 @@ import { debugLog, startupMark } from "@/utils/debugLog";
 import { sha256Hex, signWorkerRequest, signedWorkerPost } from "@/services/workerAuth";
 import { DEFAULT_HAINEI_WORKER_URL, haineiWorkerBaseUrl, resolveHaiNeiWorkerBaseUrl } from "@/services/workerUrl";
 import { friendRepository } from "@/repositories/friendRepository";
+import { defaultsApplyToAndroidPush, pushPreferenceKey } from "@/services/pushPreference";
+import { shallowReactive } from "vue";
 
 const PUSH_ACTION = "hainei_push";
 const SERVICE_WORKER_TIMEOUT_MS = 10_000;
@@ -66,16 +68,20 @@ export function pushServiceErrorMessage(status: number, code: unknown, fallback:
   return error || fallback;
 }
 
-async function authenticatedPost(path: string, payload: Record<string, unknown>, pubkey: string, signEvent: SignEvent) {
+async function authenticatedPost(
+  path: string, payload: Record<string, unknown>, pubkey: string, signEvent: SignEvent, ensureCurrent?: () => void,
+) {
   const url = `${baseUrl()}${path}`;
-  const sign: SignEvent = event => withTimeout(
-    signEvent(event), PUSH_SIGN_TIMEOUT_MS, "等待推送授权签名超时，请在签名器中确认后重试",
-  );
+  const sign: SignEvent = event => {
+    ensureCurrent?.();
+    return withTimeout(signEvent(event), PUSH_SIGN_TIMEOUT_MS, "等待推送授权签名超时，请在签名器中确认后重试");
+  };
   const response = await signedWorkerPost(sign, pubkey, {
     action: PUSH_ACTION,
     url,
     payload,
     content: "Authorize HaiNei push action",
+    ensureCurrent,
     challenge: async () => responseJson(await pushFetch(`${baseUrl()}/api/auth/challenge`, { method: "POST" }), "获取推送授权失败"),
     send: body => pushFetch(url, {
       method: "POST",
@@ -119,18 +125,52 @@ export function supportsPushNotifications() {
 }
 
 export function pushEnabledForAccount(pubkey: string) {
-  return !!pubkey && deviceStorage.getItem(`hainei_push_enabled_${pubkey.toLowerCase()}`) === "1";
+  return !!pubkey && deviceStorage.getItem(pushPreferenceKey(pubkey)) === "1";
+}
+
+const androidEnableFlights = shallowReactive(new Map<string, Promise<void>>());
+const ANDROID_PERMISSION_REQUESTED_KEY = "hainei_android_push_permission_requested";
+
+export function androidPushRegistrationInProgress(pubkey: string) {
+  return androidEnableFlights.has(pubkey.toLowerCase());
+}
+
+export async function enableDefaultAndroidPush(
+  pubkey: string, signEvent: SignEvent, senders: string[], ensureCurrent: () => void,
+) {
+  if (!defaultsApplyToAndroidPush(pubkey) || !supportsAndroidPush()) return;
+  const requestPermission = deviceStorage.getItem(ANDROID_PERMISSION_REQUESTED_KEY) !== "1";
+  await enableAndroidPush(pubkey, signEvent, senders, requestPermission, ensureCurrent);
+}
+
+function enableAndroidPush(
+  pubkey: string, signEvent: SignEvent, senders: string[], requestPermission: boolean, ensureCurrent?: () => void,
+): Promise<void> {
+  const account = pubkey.toLowerCase();
+  const running = androidEnableFlights.get(account);
+  if (running) return running;
+  const flight = (async () => {
+    ensureCurrent?.();
+    if (requestPermission) deviceStorage.setItem(ANDROID_PERMISSION_REQUESTED_KEY, "1");
+    const subscription = await androidSubscription(requestPermission, deviceStorage.getItem(endpointKey(account)) || "");
+    ensureCurrent?.();
+    await syncRegisteredPush(subscription, account, signEvent, senders, true, ensureCurrent);
+    ensureCurrent?.();
+    deviceStorage.setItem(pushPreferenceKey(account), "1");
+  })().finally(() => {
+    androidEnableFlights.delete(account);
+  });
+  androidEnableFlights.set(account, flight);
+  return flight;
 }
 
 export async function enablePushNotifications(pubkey: string, signEvent: SignEvent, authorizedSenderPubkeys: string[] = []) {
-  const enabledKey = `hainei_push_enabled_${pubkey.toLowerCase()}`;
+  const enabledKey = pushPreferenceKey(pubkey);
   // Keep a previously registered Android endpoint removable if repair fails.
   if (!nativeContainer()) deviceStorage.removeItem(enabledKey);
   if (!supportsPushNotifications()) throw new Error("当前浏览器不支持推送通知");
   if (nativeContainer()) {
-    await syncRegisteredPush(await androidSubscription(true, deviceStorage.getItem(endpointKey(pubkey)) || ""), pubkey, signEvent, authorizedSenderPubkeys, true);
-    deviceStorage.setItem(enabledKey, "1");
-    return;
+    return enableAndroidPush(pubkey, signEvent, authorizedSenderPubkeys, true);
   }
   if (Notification.permission === "denied") throw new Error("推送权限已被浏览器拒绝，请在系统设置中恢复");
   const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
@@ -238,7 +278,7 @@ async function runPushAuthorizationPolicySync(
   // The local opt-in flag can outlive a Worker/D1 redeploy. Re-register the
   // browser's existing subscription before refreshing the recipient policy so
   // a valid iOS PWA subscription repairs a missing server-side row automatically.
-  const enabledKey = `hainei_push_enabled_${pubkey.toLowerCase()}`;
+  const enabledKey = pushPreferenceKey(pubkey);
   let registration: ServiceWorkerRegistration;
   try {
     registration = await withTimeout(
@@ -308,6 +348,7 @@ async function syncRegisteredPush(
   signEvent: SignEvent,
   senderPubkeys: string[],
   force = false,
+  ensureCurrent?: () => void,
 ) {
   const endpoint = subscriptionEndpoint(subscription);
   if (!endpoint) throw new Error("browser push subscription 失败");
@@ -315,6 +356,7 @@ async function syncRegisteredPush(
   const policyHash = await sha256Hex(JSON.stringify(authorized));
   const previous = deviceStorage.getItem(endpointKey(pubkey)) || "";
   const cached = readSyncMetadata(pubkey);
+  ensureCurrent?.();
   if (!force && cached?.endpoint === endpoint && cached.policyHash === policyHash
     && Date.now() - cached.verifiedAt < PUSH_SYNC_COOLDOWN_MS
     && !!deviceStorage.getItem(presenceTokenKey(pubkey))) {
@@ -327,7 +369,8 @@ async function syncRegisteredPush(
     subscription: subscription.toJSON(),
     senderPubkeys: authorized,
     ...(previous && previous !== endpoint ? { previousEndpoint: previous } : {}),
-  }, pubkey, signEvent);
+  }, pubkey, signEvent, ensureCurrent);
+  ensureCurrent?.();
   const presenceToken = String(result?.presenceToken || "");
   if (!/^[A-Za-z0-9_-]{40,64}$/.test(presenceToken)) throw new Error("推送服务未返回设备状态令牌");
   deviceStorage.setItem(endpointKey(pubkey), endpoint);
@@ -367,7 +410,7 @@ export async function disablePushNotifications(pubkey: string, signEvent: SignEv
       await authenticatedPost("/api/push/unsubscribe", { endpoint: subscription.endpoint }, pubkey, signEvent);
     }
   }
-  deviceStorage.removeItem(`hainei_push_enabled_${pubkey.toLowerCase()}`);
+  deviceStorage.setItem(pushPreferenceKey(pubkey), "0");
   deviceStorage.removeItem(endpointKey(pubkey));
   deviceStorage.removeItem(presenceTokenKey(pubkey));
   deviceStorage.removeItem(syncMetadataKey(pubkey));

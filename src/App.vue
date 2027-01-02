@@ -72,6 +72,8 @@ import { useUIStore } from "@/stores/ui";
 import { loadPostEditor, preloadPostEditor } from "@/components/postEditorLoader";
 import { isChunkLoadError, reloadForStaleChunk } from "@/utils/chunkLoadRecovery";
 import { isConstrainedAndroidApp } from "@/utils/androidRuntime";
+import { defaultsApplyToAndroidPush } from "@/services/pushPreference";
+import { useFriendshipsStore } from "@/stores/friendships";
 import { requestPersistentStorage } from "@/services/persistentStorage";
 import { useKeyStore } from "@/stores/keys";
 import { warmReadRelaysForSession } from "@/nostr/relayWarmup";
@@ -161,6 +163,32 @@ export default defineComponent({
         await preloadBottomTabViews();
       }, { priority: "idle", timeoutMs: 2_000 });
     }
+
+    let attemptedDefaultPushGeneration: number | undefined;
+    function scheduleDefaultAndroidPush() {
+      const account = keys.pkHex;
+      const generation = keys.sessionGeneration;
+      if (!defaultsApplyToAndroidPush(account) || !keys.isUnlocked || keys.accountStoresReadyFor !== account
+        || attemptedDefaultPushGeneration === generation) return;
+      const current = () => !disposed && keys.pkHex === account
+        && keys.sessionGeneration === generation && keys.isUnlocked;
+      scheduleBackgroundTask("default-android-push", async () => {
+        const { supportsPushNotifications, enableDefaultAndroidPush } = await import("@/services/pushNotifications");
+        if (!current() || document.visibilityState !== "visible" || navigator.onLine === false
+          || !defaultsApplyToAndroidPush(account) || !supportsPushNotifications()) return;
+        const friendships = useFriendshipsStore();
+        if (!await friendships.ensureLoaded(account) || !current() || document.visibilityState !== "visible"
+          || attemptedDefaultPushGeneration === generation) return;
+        attemptedDefaultPushGeneration = generation;
+        const senders = friendships.records.filter(record => record.state === "accepted").map(record => record.peerPubkey);
+        await enableDefaultAndroidPush(account, event => keys.signEvent(event), senders, () => {
+          if (!current()) throw new Error("登录账号已变化，请重试");
+        }).catch(() => {
+          // Leave the setting available for manual retry after a permission or signer refusal.
+        });
+      }, { priority: "idle", timeoutMs: 3_000 });
+    }
+    watch(() => [keys.accountStoresReadyFor, keys.isUnlocked] as const, scheduleDefaultAndroidPush);
 
     function handleFabIntent() {
       preloadPostEditor();
@@ -287,10 +315,12 @@ export default defineComponent({
       pushPresence = installPushPresence(keys);
       stopAutoLock=installBackgroundLock({account:()=>keys.pkHex,eligible:()=>keys.isEncrypted && keys.isUnlocked && keys.credentialMode !== "device",lock:async()=>{ui.closePostEditor();ui.closeNewConversation();await keys.selectRememberedAccount(keys.pkHex);await router.replace("/login");}});
       schedulePostEditorWarmup();
+      scheduleDefaultAndroidPush();
       // Do not parse the WebRTC engine and call overlay during startup.
       // Incoming call signals load the engine on demand; the overlay
       // follows reactively when the call becomes visible.
       stopForegroundResume = onAppResume(reason => {
+        scheduleDefaultAndroidPush();
         // Friendship authorization stays urgent. Bookmark reconciliation can
         // wait for foreground idle time so NIP-17 catch-up wins on app resume.
         reconcileFriendStateOnForeground();
@@ -327,6 +357,7 @@ export default defineComponent({
       pushPresence?.stop();
       cancelBackgroundTask("preload-post-editor");
       cancelBackgroundTask("preload-bottom-tabs");
+      cancelBackgroundTask("default-android-push");
       cancelBackgroundTask("foreground-bookmark-sync");
       cancelBackgroundTask("nearby-own-devices");
       disposed = true;

@@ -2,6 +2,7 @@ package app.hainei;
 
 import android.content.Context;
 import android.content.Intent;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -12,6 +13,13 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "HaiNeiPush")
 public class HaiNeiPushPlugin extends Plugin {
     @PluginMethod
+    public void notificationsEnabled(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("enabled", NotificationManagerCompat.from(getContext()).areNotificationsEnabled());
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void start(PluginCall call) {
         String endpoint = call.getString("endpoint", "");
         String token = call.getString("token", "");
@@ -20,6 +28,10 @@ public class HaiNeiPushPlugin extends Plugin {
             return;
         }
         Context context = getContext();
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            call.reject("请在 Android 系统设置中允许海内发送通知");
+            return;
+        }
         context.getSharedPreferences("push", Context.MODE_PRIVATE).edit()
             .putString("endpoint", endpoint).putString("token", token).apply();
         try {

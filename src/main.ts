@@ -20,6 +20,7 @@ import { installRuntimeDiagnostics } from "@/services/runtimeDiagnostics";
 import { installResumeRecovery } from "@/services/resumeRecovery";
 import { restoreWithWatchdog } from "@/utils/restoreWatchdog";
 import { installIncomingRingtoneActivation } from "@/utils/audioUnlock";
+import { initializeAndroidPushDefaults } from "@/services/pushPreference";
 
 let serviceWorkerRegistration: Promise<ServiceWorkerRegistration> | null = null;
 let serviceWorkerLoadListenerAttached = false;
@@ -95,6 +96,7 @@ async function bootstrap() {
   // in-memory deviceStorage map and permanently marks the session as restored.
   const migrationStartedAt = performance.now();
   await migrateLegacyLocalStorage();
+  await initializeAndroidPushDefaults().catch(() => console.warn("Android push preferences unavailable"));
   const storageHydrationMs = Math.round(performance.now() - migrationStartedAt);
   // Device storage is hydrated now; apply an explicit light/dark choice before mount.
   initTheme();

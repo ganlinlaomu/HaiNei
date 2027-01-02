@@ -1,7 +1,7 @@
 {
   "name": "closed-community-pwa",
-  "version": "0.1.248",
-  "releaseSummary": "优化老旧和低内存 Android 设备的启动与图片缓存，并修复旧版 WebView 兼容性问题。",
+  "version": "0.1.249",
+  "releaseSummary": "Android 首次登录本机的账号默认开启后台消息提醒，并保留已有推送设置。",
   "private": true,
   "scripts": {
     "postinstall": "node scripts/patch-trystero-nostr.js",

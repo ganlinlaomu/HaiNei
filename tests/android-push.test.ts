@@ -2,6 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { androidSubscription, listenForAndroidPush } from "@/services/androidPush";
 import { supportsPushNotifications } from "@/services/pushNotifications";
 
+const { notificationsEnabled } = vi.hoisted(() => ({ notificationsEnabled: vi.fn() }));
+vi.mock("@capacitor/core", () => ({ registerPlugin: () => ({ notificationsEnabled }) }));
+
 const events = new Map<string, (value?: unknown) => void>();
 const plugin = {
   addListener: async (name: string, fn: () => void) => {
@@ -15,6 +18,7 @@ const plugin = {
 };
 
 beforeEach(() => {
+  notificationsEnabled.mockResolvedValue({ enabled: true });
   plugin.checkPermissions.mockResolvedValue({ receive: "denied" });
   vi.stubEnv("VITE_ANDROID_FCM", "true");
   vi.stubGlobal("window", {
@@ -67,6 +71,15 @@ it("creates and reuses a direct endpoint without Firebase registration", async (
   const first = await androidSubscription(true);
   expect(first.endpoint).toMatch(/^android:[a-f0-9]{64}$/);
   expect((await androidSubscription(false, first.endpoint)).endpoint).toBe(first.endpoint);
+  expect(plugin.register).not.toHaveBeenCalled();
+});
+
+it("honors Android's app notification block before registering a direct endpoint", async () => {
+  vi.stubEnv("VITE_ANDROID_FCM", "");
+  plugin.checkPermissions.mockResolvedValue({ receive: "granted" });
+  notificationsEnabled.mockResolvedValue({ enabled: false });
+  await expect(androidSubscription(false)).rejects.toThrow("系统设置");
+  expect(plugin.createChannel).not.toHaveBeenCalled();
   expect(plugin.register).not.toHaveBeenCalled();
 });
 
