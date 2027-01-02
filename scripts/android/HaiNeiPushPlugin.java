@@ -1,4 +1,4 @@
-package cafe.aso.hainei;
+package app.hainei;
 
 import android.content.Context;
 import android.content.Intent;
@@ -43,7 +43,7 @@ public class HaiNeiPushPlugin extends Plugin {
 
     @Override
     protected void handleOnNewIntent(Intent intent) {
-        if ("cafe.aso.hainei.OPEN_MESSAGES".equals(intent.getAction())) {
+        if ("app.hainei.OPEN_MESSAGES".equals(intent.getAction())) {
             notifyListeners("open", new JSObject(), true);
         }
     }

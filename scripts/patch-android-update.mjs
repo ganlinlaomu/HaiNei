@@ -5,7 +5,7 @@ import path from "node:path";
 const root = process.cwd();
 const androidRoot = path.join(root, "android");
 const appRoot = path.join(androidRoot, "app");
-const packageDir = path.join(appRoot, "src", "main", "java", "cafe", "aso", "hainei");
+const packageDir = path.join(appRoot, "src", "main", "java", "app", "hainei");
 const manifestPath = path.join(appRoot, "src", "main", "AndroidManifest.xml");
 const gradlePath = path.join(appRoot, "build.gradle");
 const filePathsPath = path.join(appRoot, "src", "main", "res", "xml", "hainei_update_paths.xml");
@@ -38,7 +38,7 @@ if (releaseSigning) {
 fs.mkdirSync(packageDir, { recursive: true });
 fs.mkdirSync(path.dirname(filePathsPath), { recursive: true });
 
-fs.writeFileSync(mainActivityPath, `package cafe.aso.hainei;
+fs.writeFileSync(mainActivityPath, `package app.hainei;
 
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
@@ -53,7 +53,7 @@ public class MainActivity extends BridgeActivity {
 }
 `);
 
-fs.writeFileSync(pluginPath, `package cafe.aso.hainei;
+fs.writeFileSync(pluginPath, `package app.hainei;
 
 import android.content.Intent;
 import android.content.pm.PackageInfo;
@@ -83,7 +83,7 @@ import java.util.concurrent.Executors;
 @CapacitorPlugin(name = "HaiNeiUpdater")
 public class HaiNeiUpdaterPlugin extends Plugin {
     private static final String RELEASE_PREFIX =
-        "https://github.com/ganlinlaomu/HaiNei/releases/download/android-latest/";
+        "https://github.com/ganlinlaomu/HaiNei/releases/download/hainei-android-latest/";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     @PluginMethod
@@ -171,6 +171,12 @@ public class HaiNeiUpdaterPlugin extends Plugin {
                     throw new SecurityException("更新包 SHA-256 校验失败");
                 }
 
+                PackageInfo candidate = getContext().getPackageManager()
+                    .getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+                if (candidate == null || !getContext().getPackageName().equals(candidate.packageName)) {
+                    throw new SecurityException("更新包的应用 ID 与当前海内不一致");
+                }
+
                 getActivity().runOnUiThread(() -> {
                     try {
                         Uri apkUri = FileProvider.getUriForFile(
@@ -242,7 +248,7 @@ if (!manifest.includes(".fileprovider")) {
     "</application>",
     `        <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="cafe.aso.hainei.fileprovider"
+            android:authorities="app.hainei.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data

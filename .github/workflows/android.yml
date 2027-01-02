@@ -89,8 +89,12 @@ jobs:
         run: |
           if [ -n "$GOOGLE_SERVICES_BASE64" ]; then
             printf '%s' "$GOOGLE_SERVICES_BASE64" | base64 --decode > "$RUNNER_TEMP/google-services.json"
-            jq -e 'any(.client[]; .client_info.android_client_info.package_name == "cafe.aso.hainei")' "$RUNNER_TEMP/google-services.json" >/dev/null
-            echo "VITE_ANDROID_FCM=true" >> "$GITHUB_ENV"
+            APP_ID="$(jq -er '.appId' capacitor.config.json)"
+            if jq -e --arg app_id "$APP_ID" 'any(.client[]; .client_info.android_client_info.package_name == $app_id)' "$RUNNER_TEMP/google-services.json" >/dev/null; then
+              echo "VITE_ANDROID_FCM=true" >> "$GITHUB_ENV"
+            else
+              echo "::warning::Firebase configuration does not match $APP_ID. Using the native background connection."
+            fi
           else
             echo "::warning::Using native Android background connection without Google Play services"
           fi
@@ -203,7 +207,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          RELEASE_TAG="android-latest"
+          RELEASE_TAG="hainei-android-latest"
           RELEASE_TITLE="HaiNei Android Latest · $HAINEI_VERSION_NAME"
           NOTES_FILE="$RUNNER_TEMP/android-release-notes.txt"
           printf 'Latest signed HaiNei Android APK.\n\nVersion: %s\nVersion code: %s\nCommit: %s\n' \

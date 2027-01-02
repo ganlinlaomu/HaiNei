@@ -27,9 +27,9 @@ type CapacitorGlobal = {
   Plugins?: Record<string, unknown>;
 };
 
-const RELEASE_BASE = "https://github.com/ganlinlaomu/HaiNei/releases/download/android-latest/";
+const RELEASE_BASE = "https://github.com/ganlinlaomu/HaiNei/releases/download/hainei-android-latest/";
 const MANIFEST_URL = `${RELEASE_BASE}update.json`;
-const RELEASE_API_URL = "https://api.github.com/repos/ganlinlaomu/HaiNei/releases/tags/android-latest";
+const RELEASE_API_URL = "https://api.github.com/repos/ganlinlaomu/HaiNei/releases/tags/hainei-android-latest";
 const LAST_CHECK_KEY = "hainei_android_update_last_check";
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 

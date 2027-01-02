@@ -13,7 +13,7 @@ if (!/^[a-f0-9]{64}$/i.test(sha256 || "")) throw new Error("invalid sha256");
 const manifest = {
   versionCode,
   versionName,
-  apkUrl: "https://github.com/ganlinlaomu/HaiNei/releases/download/android-latest/HaiNei.apk",
+  apkUrl: "https://github.com/ganlinlaomu/HaiNei/releases/download/hainei-android-latest/HaiNei.apk",
   sha256: sha256.toLowerCase(),
   notes,
   publishedAt: new Date().toISOString(),

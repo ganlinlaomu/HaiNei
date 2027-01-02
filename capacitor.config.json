@@ -1,5 +1,5 @@
 {
-  "appId": "cafe.aso.hainei",
+  "appId": "app.hainei",
   "appName": "海内",
   "webDir": "dist",
   "plugins": { "PushNotifications": { "presentationOptions": ["alert", "sound"] } },
