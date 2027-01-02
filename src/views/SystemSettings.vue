@@ -240,6 +240,7 @@ function currentProtection(): "device" | "password" | "session" {
   return "device";
 }
 const accountProtectionText = computed(() => {
+  if (keyStore.loginMethod === "nip55") return "Android 签名器";
   if (keyStore.loginMethod === "nip46") {
     return keyStore.remoteSignerConnected ? "远程签名器 · 已连接" : "远程签名器 · 离线";
   }

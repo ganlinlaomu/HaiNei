@@ -13,8 +13,11 @@ type DevicePrivateKeyRecord = {
   updatedAt: number;
 };
 
-function normalize(pubkey: string) {
-  return pubkey.toLowerCase();
+type DeviceKeyPurpose = "account" | "signer-vault";
+
+function storageKey(pubkey: string, purpose: DeviceKeyPurpose) {
+  const account = pubkey.toLowerCase();
+  return purpose === "signer-vault" ? `signer-vault:${account}` : account;
 }
 
 function copyBuffer(value: ArrayBuffer | Uint8Array): ArrayBuffer {
@@ -24,8 +27,8 @@ function copyBuffer(value: ArrayBuffer | Uint8Array): ArrayBuffer {
   return source.slice().buffer;
 }
 
-function associatedData(pubkey: string) {
-  return new TextEncoder().encode(JSON.stringify(["hainei-device-private-key", VERSION, normalize(pubkey)]));
+function associatedData(recordKey: string) {
+  return new TextEncoder().encode(JSON.stringify(["hainei-device-private-key", VERSION, recordKey]));
 }
 
 function requestResult<T>(request: IDBRequest<T>) {
@@ -72,15 +75,15 @@ async function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStor
   }
 }
 
-async function readRecord(pubkey: string) {
+async function readRecord(pubkey: string, purpose: DeviceKeyPurpose) {
   return retryStorageRead("device_private_key", () =>
-    withStore("readonly", store => store.get(normalize(pubkey))) as Promise<DevicePrivateKeyRecord | undefined>);
+    withStore("readonly", store => store.get(storageKey(pubkey, purpose))) as Promise<DevicePrivateKeyRecord | undefined>);
 }
 
-export async function storeDevicePrivateKey(pubkey: string, privateKeyHex: string) {
+export async function storeDevicePrivateKey(pubkey: string, privateKeyHex: string, purpose: DeviceKeyPurpose = "account") {
   if (!/^[0-9a-f]{64}$/i.test(pubkey) || !/^[0-9a-f]{64}$/i.test(privateKeyHex)) throw new Error("私钥格式不正确");
   if (typeof crypto === "undefined" || !crypto.subtle) throw new Error("此环境不支持安全的本机凭据存储");
-  const normalized = normalize(pubkey);
+  const normalized = storageKey(pubkey, purpose);
   const wrappingKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
   const plaintext = new TextEncoder().encode(privateKeyHex.toLowerCase());
@@ -100,9 +103,9 @@ export async function storeDevicePrivateKey(pubkey: string, privateKeyHex: strin
     } satisfies DevicePrivateKeyRecord));
     // Verify that this browser can structured-clone and use a non-exportable CryptoKey.
     try {
-      if (await unlockDevicePrivateKey(normalized) !== privateKeyHex.toLowerCase()) throw new Error("device_credential_verification_failed");
+      if (await unlockDevicePrivateKey(pubkey, purpose) !== privateKeyHex.toLowerCase()) throw new Error("device_credential_verification_failed");
     } catch (error) {
-      await removeDevicePrivateKey(normalized).catch(() => undefined);
+      await removeDevicePrivateKey(pubkey, purpose).catch(() => undefined);
       throw error;
     }
   } finally {
@@ -110,8 +113,8 @@ export async function storeDevicePrivateKey(pubkey: string, privateKeyHex: strin
   }
 }
 
-export async function unlockDevicePrivateKey(pubkey: string) {
-  const record = await readRecord(pubkey);
+export async function unlockDevicePrivateKey(pubkey: string, purpose: DeviceKeyPurpose = "account") {
+  const record = await readRecord(pubkey, purpose);
   if (
     !record
     || record.version !== VERSION
@@ -120,7 +123,7 @@ export async function unlockDevicePrivateKey(pubkey: string) {
     || !record.wrappingKey.usages.includes("decrypt")
   ) throw new Error("未找到本机登录凭据");
   const plaintext = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: new Uint8Array(record.iv), additionalData: associatedData(pubkey) },
+    { name: "AES-GCM", iv: new Uint8Array(record.iv), additionalData: associatedData(storageKey(pubkey, purpose)) },
     record.wrappingKey,
     record.ciphertext,
   );
@@ -130,11 +133,15 @@ export async function unlockDevicePrivateKey(pubkey: string) {
   return privateKey.toLowerCase();
 }
 
-export async function hasDevicePrivateKey(pubkey: string) {
-  try { return !!(await readRecord(pubkey)); } catch { return false; }
+export async function hasSignerVaultKey(pubkey: string) {
+  return !!(await readRecord(pubkey, "signer-vault"));
 }
 
-export async function removeDevicePrivateKey(pubkey: string) {
+export async function hasDevicePrivateKey(pubkey: string, purpose: DeviceKeyPurpose = "account") {
+  try { return !!(await readRecord(pubkey, purpose)); } catch { return false; }
+}
+
+export async function removeDevicePrivateKey(pubkey: string, purpose: DeviceKeyPurpose = "account") {
   if (!pubkey || typeof indexedDB === "undefined") return;
-  await withStore("readwrite", store => store.delete(normalize(pubkey)));
+  await withStore("readwrite", store => store.delete(storageKey(pubkey, purpose)));
 }

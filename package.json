@@ -1,7 +1,7 @@
 {
   "name": "closed-community-pwa",
-  "version": "0.1.245",
-  "releaseSummary": "修复 Android 应用内检查更新失败，保留桌面未读数字。",
+  "version": "0.1.246",
+  "releaseSummary": "Android 登录页新增本机签名器登录，支持 Amber 等 NIP-55 应用。",
   "private": true,
   "scripts": {
     "postinstall": "node scripts/patch-trystero-nostr.js",

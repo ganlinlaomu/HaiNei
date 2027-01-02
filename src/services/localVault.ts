@@ -133,41 +133,57 @@ export async function openLocalVaultBytes(
   }
   return plain;
 }
+export async function deriveLocalVaultKey(account: string, secretHex: string) {
+  if (!/^[0-9a-f]{64}$/i.test(secretHex))
+    throw new Error("vault_requires_private_key");
+  const secret = Uint8Array.from(secretHex.match(/../g)!, (v) => parseInt(v, 16));
+  try {
+    const base = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"]);
+    const bits = await crypto.subtle.deriveBits({
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: encoder.encode(account),
+      info: encoder.encode("HaiNei local vault v1"),
+    }, base, 256);
+    return new Uint8Array(bits);
+  } finally {
+    secret.fill(0);
+  }
+}
+
+function installVaultKey(account: string, key: Uint8Array, isCurrent: () => boolean) {
+  if (!isCurrent()) {
+    key.fill(0);
+    return;
+  }
+  lockLocalVault(account);
+  keys.set(account, key);
+  protectedAccounts.add(account);
+}
+
+export function unlockLocalVaultWithKey(account: string, keyHex: string, isCurrent: () => boolean) {
+  if (!/^[0-9a-f]{64}$/i.test(keyHex)) throw new Error("vault_requires_private_key");
+  installVaultKey(account, Uint8Array.from(keyHex.match(/../g)!, v => parseInt(v, 16)), isCurrent);
+}
+
 export async function unlockLocalVault(
   account: string,
   privateKeyHex: string,
   isCurrent: () => boolean = () => true,
 ) {
-  if (!/^[0-9a-f]{64}$/i.test(privateKeyHex))
-    throw new Error("vault_requires_private_key");
-  const secret = Uint8Array.from(privateKeyHex.match(/../g)!, (v) =>
-    parseInt(v, 16),
-  );
-  try {
-    const base = await crypto.subtle.importKey("raw", secret, "HKDF", false, [
-      "deriveBits",
-    ]);
-    const bits = await crypto.subtle.deriveBits(
-      {
-        name: "HKDF",
-        hash: "SHA-256",
-        salt: encoder.encode(account),
-        info: encoder.encode("HaiNei local vault v1"),
-      },
-      base,
-      256,
-    );
-    if (!isCurrent()) {
-      new Uint8Array(bits).fill(0);
-      return;
-    }
-    lockLocalVault(account);
-    keys.set(account, new Uint8Array(bits));
-    protectedAccounts.add(account);
-  } finally {
-    secret.fill(0);
-  }
+  installVaultKey(account, await deriveLocalVaultKey(account, privateKeyHex), isCurrent);
 }
+
+export async function hasLocalVaultContent(database: Dexie, account: string) {
+  for (const name of Object.keys(fields)) {
+    // Only read the index key. The old records may still be encrypted with an unavailable key.
+    const existing = await database.table(name).where(":id")
+      .between([account, Dexie.minKey], [account, Dexie.maxKey]).limit(1).primaryKeys();
+    if (existing.length) return true;
+  }
+  return false;
+}
+
 function encodeBytes(bytes: Uint8Array) {
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 8192)

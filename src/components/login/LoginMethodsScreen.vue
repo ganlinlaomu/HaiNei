@@ -3,7 +3,7 @@
     <div class="hn-body">
       <LoginTopBar :disabled="loading" @back="emit('back')" />
       <h1 class="hn-title">欢迎回来</h1>
-      <p class="hn-subtitle">选一种方式找回你的账号。</p>
+      <p class="hn-subtitle">选择一种方式登录。</p>
 
       <div class="methods">
         <button class="hn-card method" type="button" :disabled="loading" @click="emit('scan')">
@@ -24,6 +24,17 @@
           <span class="method-text">
             <strong>从 Google 备份恢复</strong>
             <small>换了新手机，或旧手机不在身边</small>
+          </span>
+          <svg class="hn-icon arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </button>
+
+        <button v-if="signerAvailable" class="hn-card method" type="button" :disabled="loading" @click="emit('signer')">
+          <span class="method-icon" aria-hidden="true">
+            <svg class="hn-icon" viewBox="0 0 24 24"><path d="M12 2 4.5 5v5.5c0 5 3.2 8.6 7.5 10.5 4.3-1.9 7.5-5.5 7.5-10.5V5zM8.5 11.5l2.2 2.2 4.8-5" /></svg>
+          </span>
+          <span class="method-text">
+            <strong>使用签名器登录</strong>
+            <small>用 Amber 等本机签名器授权</small>
           </span>
           <svg class="hn-icon arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
         </button>
@@ -52,8 +63,8 @@
 <script setup lang="ts">
 import LoginTopBar from "./LoginTopBar.vue";
 
-defineProps<{ googleAvailable: boolean; devicePairPath: string; loading?: boolean }>();
-const emit = defineEmits<{ back: []; scan: []; google: []; "private-key": []; create: [] }>();
+defineProps<{ googleAvailable: boolean; signerAvailable?: boolean; devicePairPath: string; loading?: boolean }>();
+const emit = defineEmits<{ back: []; scan: []; google: []; signer: []; "private-key": []; create: [] }>();
 </script>
 
 <style scoped>

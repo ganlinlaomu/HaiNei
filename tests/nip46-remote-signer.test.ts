@@ -28,7 +28,7 @@ describe("NIP-46 remote signer beta contract", () => {
   it("routes signing and NIP-44 through the same remote signer account", () => {
     const keys = source("src/stores/keys.ts");
 
-    expect(keys).toContain('loginMethod: "" as "private-key" | "nip46" | ""');
+    expect(keys).toContain('loginMethod: "" as "private-key" | "nip46" | "nip55" | ""');
     expect(keys).toContain('return this.loginMethod === "nip46" && this.isUnlocked');
     expect(keys).toContain("return this.runRemoteSignerOperation(() => remoteNip44Encrypt(account");
     expect(keys).toContain("return this.runRemoteSignerOperation(() => remoteNip44Decrypt(account");
