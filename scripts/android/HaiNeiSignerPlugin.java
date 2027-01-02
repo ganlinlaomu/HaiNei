@@ -112,7 +112,9 @@ public final class HaiNeiSignerPlugin extends Plugin {
     }
 
     private static Intent signerIntent(String payload) {
-        return new Intent(Intent.ACTION_VIEW, Uri.fromParts(SCHEME, payload, null));
+        // NIP-55 sends the literal payload when the operation is in Intent extras.
+        // Amber parses this form directly; Uri.fromParts percent-encodes its contents.
+        return new Intent(Intent.ACTION_VIEW, Uri.parse(SCHEME + ":" + payload));
     }
 
     private boolean canLaunch(PluginCall call) {

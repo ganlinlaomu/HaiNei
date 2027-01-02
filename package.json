@@ -1,7 +1,7 @@
 {
   "name": "closed-community-pwa",
-  "version": "0.1.246",
-  "releaseSummary": "Android 登录页新增本机签名器登录，支持 Amber 等 NIP-55 应用。",
+  "version": "0.1.247",
+  "releaseSummary": "修复 Amber 签名和加密时显示「无效请求」的问题。",
   "private": true,
   "scripts": {
     "postinstall": "node scripts/patch-trystero-nostr.js",

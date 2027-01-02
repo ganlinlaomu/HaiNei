@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import { readFileSync } from "node:fs";
 import { createPinia, setActivePinia } from "pinia";
 import { finalizeEvent, generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { afterEach, expect, it, vi } from "vitest";
@@ -51,7 +52,7 @@ it("remembers an Android signer account, restores it, and delegates signing and 
   expect(restored.pkHex).toBe(account);
   expect(connect).toHaveBeenCalledOnce();
 
-  const template = { kind: 1, created_at: 1, tags: [], content: "test" };
+  const template = { kind: 13, created_at: 1, tags: [["t", "一?#"]], content: "签名 + #? %" };
   await expect(restored.signEvent(template)).resolves.toMatchObject({ ...template, pubkey: account });
   await expect(restored.nip44Encrypt("a".repeat(64), "test")).resolves.toBe("signer output");
   await expect(restored.nip44Decrypt("b".repeat(64), "ciphertext")).resolves.toBe("signer output");
@@ -78,4 +79,11 @@ it("preserves the existing encrypted cache key when switching an imported accoun
   expect(await unlockDevicePrivateKey(account, "signer-vault")).toBe(expectedHex);
   expect(store.skHex).toBe("");
   await store.clearActiveSession();
+});
+
+it("preserves the literal NIP-55 activity payload for Amber's native parser", () => {
+  const bridge = readFileSync("scripts/android/HaiNeiSignerPlugin.java", "utf8");
+  expect(bridge).toContain('Uri.parse(SCHEME + ":" + payload)');
+  expect(bridge).toContain('setPackage(signer).putExtra("type", type)');
+  expect(bridge).not.toContain('Uri.fromParts(SCHEME, payload');
 });
