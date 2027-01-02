@@ -5,6 +5,7 @@
     <CallNotificationRecovery />
     <CallOverlay v-if="call.phase !== 'idle'" />
     <HeaderBar v-if="!hideAppChrome" />
+    <WebPushPrompt v-if="showWebPushPrompt" :key="keys.sessionGeneration" />
     <!-- Cold start of a signed-in account: the first navigation waits for the
          local vault and stores (router/index.ts), so show Home's outline
          instead of an empty page between the bottom bar and the feed. -->
@@ -72,7 +73,8 @@ import { useUIStore } from "@/stores/ui";
 import { loadPostEditor, preloadPostEditor } from "@/components/postEditorLoader";
 import { isChunkLoadError, reloadForStaleChunk } from "@/utils/chunkLoadRecovery";
 import { isConstrainedAndroidApp } from "@/utils/androidRuntime";
-import { defaultsApplyToAndroidPush } from "@/services/pushPreference";
+import { defaultsApplyToAndroidPush, defaultsApplyToWebPush } from "@/services/pushPreference";
+import { supportsWebPushNotifications } from "@/services/pushNotifications";
 import { useFriendshipsStore } from "@/stores/friendships";
 import { requestPersistentStorage } from "@/services/persistentStorage";
 import { useKeyStore } from "@/stores/keys";
@@ -92,12 +94,13 @@ import { onAppResume } from "@/services/appResumeCoordinator";
 import { cancelBackgroundTask, installForegroundActivityMonitor, scheduleBackgroundTask } from "@/services/backgroundWorkScheduler";
 
 const PostEditorModal = defineAsyncComponent(loadPostEditor);
+const WebPushPrompt = defineAsyncComponent(() => import("@/components/WebPushPrompt.vue"));
 // Kept in a separate chunk and loaded when a call actually appears.
 const loadCallOverlay = () => import("@/components/CallOverlay.vue");
 const CallOverlay = defineAsyncComponent(loadCallOverlay);
 
 export default defineComponent({
-  components: { CallNotificationRecovery, HeaderBar, ToastContainer, PostEditorModal, UpdateNotification, AndroidUpdateNotification, CallOverlay, FeedSkeleton },
+  components: { CallNotificationRecovery, HeaderBar, ToastContainer, PostEditorModal, UpdateNotification, AndroidUpdateNotification, CallOverlay, FeedSkeleton, WebPushPrompt },
   setup() {
     const route = useRoute();
     const router = useRouter();
@@ -117,6 +120,9 @@ export default defineComponent({
     const postEditorReady = ref(false);
     const postEditorLoadError = ref(false);
     const hideAppChrome = computed(() => route.meta.hideHeader === true);
+    const showWebPushPrompt = computed(() => !hideAppChrome.value && route.meta.requiresAuth === true
+      && keys.isUnlocked && keys.accountStoresReadyFor === keys.pkHex
+      && supportsWebPushNotifications() && defaultsApplyToWebPush(keys.pkHex));
     // Only for a launch that opens Home with a remembered account; deep links
     // and the login screen keep their own first paint.
     const launchedAtHome = typeof location === "undefined" || /^#?\/?$/.test(location.hash);
@@ -365,6 +371,7 @@ export default defineComponent({
     });
     return {
       showBootHome,
+      showWebPushPrompt,
       call,
       keys,
       ui,

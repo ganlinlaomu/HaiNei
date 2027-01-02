@@ -1,5 +1,5 @@
 <template>
-  <details class="technical-section">
+  <details class="technical-section" @toggle="onPushSectionToggle">
     <summary class="section-heading">
       <div class="section-heading-main">
         <span class="section-heading-icon" aria-hidden="true">
@@ -14,8 +14,8 @@
     <p class="section-detail">推送用于消息与来电提醒，显示“你有新的私信消息”或“你有一个语音来电”，不会包含好友名称、消息内容或图片信息。</p>
     <div class="account-row">
       <span class="small">{{ pushHelpText }}</span>
-      <button v-if="!isNativeApp || pushSupported" class="btn btn-secondary" type="button" :disabled="pushBusy || androidPushEnabling || pushHealth === 'checking' || !pushSupported" @click="togglePush()">
-        {{ pushBusy || androidPushEnabling ? "处理中…" : pushEnabled && pushHealth === "error" ? "修复推送" : pushEnabled ? "关闭推送" : "开启推送" }}
+      <button v-if="!isNativeApp || pushSupported" class="btn btn-secondary" type="button" :disabled="pushBusy || pushEnabling || preparingWebPush || pushHealth === 'checking' || !pushSupported" @click="togglePush()">
+        {{ pushBusy || pushEnabling || preparingWebPush ? "处理中…" : pushEnabled && pushHealth === "error" ? "修复推送" : pushEnabled ? "关闭推送" : "开启推送" }}
       </button>
       <button v-if="isNativeApp && pushSupported && pushEnabled && pushHealth === 'error'" class="btn btn-secondary" type="button" :disabled="pushBusy" @click="togglePush(true)">关闭推送</button>
       <span v-if="isNativeApp && !pushSupported" class="pill pending">此版本未配置 Android 推送</span>
@@ -29,27 +29,30 @@
 <script setup lang="ts">
 import { directAndroidPush } from "@/services/androidPush";
 import { androidUnreadPlugin } from "@/services/androidUnread";
-import { withTimeout } from "@/utils/withTimeout";
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import {
-  androidPushRegistrationInProgress,
+  pushRegistrationInProgress,
   disablePushNotifications,
+  enablePreparedWebPush,
   enablePushNotifications,
+  prepareWebPush,
+  type PreparedWebPush,
   pushEnabledForAccount,
   syncPushAuthorizationPolicy,
   supportsPushNotifications,
   testPushNotification
 } from "@/services/pushNotifications";
-import { useFriendshipsStore } from "@/stores/friendships";
+import { loadPushSenders } from "@/services/pushSenders";
 import { useKeyStore } from "@/stores/keys";
 import { useUIStore } from "@/stores/ui";
 
 const props = defineProps<{ isNativeApp: boolean }>();
 const keyStore = useKeyStore();
-const friendships = useFriendshipsStore();
 const ui = useUIStore();
 const pushBusy = ref(false);
-const androidPushEnabling = computed(() => androidPushRegistrationInProgress(keyStore.pkHex));
+const pushEnabling = computed(() => pushRegistrationInProgress(keyStore.pkHex));
+const preparedWebPush = shallowRef<PreparedWebPush>();
+const preparingWebPush = ref(false);
 const pushTestResult = ref("");
 const pushEnabled = ref(false);
 const pushHealth = ref<"idle" | "checking" | "ready" | "error">("idle");
@@ -68,7 +71,7 @@ async function addUnreadWidget() {
 
 const pushStatusText = computed(() => !pushSupported
     ? "不支持"
-    : androidPushEnabling.value
+    : pushEnabling.value
       ? "正在注册本机推送"
     : pushEnabled.value
       ? pushHealth.value === "checking"
@@ -82,12 +85,30 @@ const pushHelpText = computed(() => props.isNativeApp
     : "需要 Google Play 服务和系统通知权限，可在 Android 设置中分别管理私信和来电提醒。"
   : pushSupported ? "需要你主动授权浏览器通知权限" : "当前浏览器不支持 Web Push");
 
-async function acceptedSenders(account: string) {
-  const ready = await withTimeout(friendships.ensureLoaded(account), 10_000, "读取好友推送权限超时，请重试");
-  if (!ready || keyStore.pkHex !== account) throw new Error("无法读取当前账号的好友推送权限，请重试");
-  return friendships.records
-    .filter(record => record.state === "accepted")
-    .map(record => record.peerPubkey);
+function ensurePushAccount(account: string) {
+  if (keyStore.pkHex !== account || !keyStore.isUnlocked) throw new Error("请登录当前账号后重试");
+}
+
+function acceptedSenders(account: string) {
+  return loadPushSenders(account, () => ensurePushAccount(account));
+}
+
+async function prepareBrowserPush() {
+  if (props.isNativeApp || !pushSupported || preparingWebPush.value || Notification.permission === "denied") return;
+  preparingWebPush.value = true;
+  try {
+    preparedWebPush.value = await prepareWebPush();
+  } catch (error) {
+    pushTestResult.value = error instanceof Error ? error.message : "暂时无法连接推送服务";
+  } finally {
+    preparingWebPush.value = false;
+  }
+}
+
+function onPushSectionToggle(event: Event) {
+  if ((event.currentTarget as HTMLDetailsElement).open && !pushEnabled.value && !preparedWebPush.value) {
+    void prepareBrowserPush();
+  }
 }
 
 async function verifyPushRegistration(account: string) {
@@ -116,7 +137,7 @@ async function verifyPushRegistration(account: string) {
   }
 }
 
-watch(() => [keyStore.pkHex, androidPushEnabling.value] as const, ([pk, enabling]) => {
+watch(() => [keyStore.pkHex, pushEnabling.value] as const, ([pk, enabling]) => {
   verificationGeneration++;
   if (enabling) {
     pushTestResult.value = "";
@@ -154,18 +175,33 @@ async function testCurrentPush() {
 
 async function togglePush(disable = false) {
   const account = keyStore.pkHex;
-  if (!account || pushBusy.value || androidPushEnabling.value) return;
+  if (!account || pushBusy.value || pushEnabling.value) return;
   pushBusy.value = true;
   try {
     const repair = !disable && pushEnabled.value && pushHealth.value === "error";
     if (pushEnabled.value && !repair) {
       pushTestResult.value = "正在取消本机推送注册…";
       await disablePushNotifications(account, event => keyStore.signEvent(event));
-    } else {
+    } else if (props.isNativeApp) {
       pushTestResult.value = "正在读取好友推送权限…";
       const senders = await acceptedSenders(account);
       pushTestResult.value = props.isNativeApp ? "正在确认通知权限并注册本机推送…" : "正在注册本机推送…";
       await enablePushNotifications(account, event => keyStore.signEvent(event), senders);
+    } else {
+      if (Notification.permission === "denied") throw new Error("推送权限已被浏览器拒绝，请在系统设置中恢复");
+      if (!preparedWebPush.value) {
+        await prepareBrowserPush();
+        if (preparedWebPush.value) pushTestResult.value = "已准备就绪，请点击「开启推送」确认。";
+        return;
+      }
+      pushTestResult.value = "正在注册本机推送…";
+      const generation = keyStore.sessionGeneration;
+      const setup = preparedWebPush.value;
+      preparedWebPush.value = undefined;
+      await enablePreparedWebPush(account, setup, event => keyStore.signEvent(event), () => acceptedSenders(account), () => {
+        ensurePushAccount(account);
+        if (keyStore.sessionGeneration !== generation) throw new Error("登录账号已变化，请重试");
+      });
     }
     if (keyStore.pkHex !== account) return;
     pushEnabled.value = pushEnabledForAccount(account);

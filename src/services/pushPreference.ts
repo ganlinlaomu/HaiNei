@@ -1,9 +1,28 @@
 import { listDeviceAccounts } from "@/services/accountRegistry";
 import { deviceStorage, putDeviceValue } from "@/services/deviceStorage";
 import { isNativeAndroidApp } from "@/utils/androidRuntime";
+import { ref } from "vue";
 
 const ANDROID_PUSH_DEFAULTS_VERSION = "hainei_android_push_defaults_v1";
 export const pushPreferenceKey = (pubkey: string) => `hainei_push_enabled_${pubkey.toLowerCase()}`;
+const preferenceChanges = ref(0);
+
+export function pushPreferenceForAccount(pubkey: string) {
+  // deviceStorage is synchronous but does not notify mounted views.
+  void preferenceChanges.value;
+  return deviceStorage.getItem(pushPreferenceKey(pubkey));
+}
+
+export function setPushPreference(pubkey: string, value: "1" | "0" | null) {
+  const key = pushPreferenceKey(pubkey);
+  if (value === null) deviceStorage.removeItem(key);
+  else deviceStorage.setItem(key, value);
+  preferenceChanges.value++;
+}
+
+export function defaultsApplyToWebPush(pubkey: string) {
+  return !!pubkey && pushPreferenceForAccount(pubkey) === null;
+}
 
 function hasAndroidPushDefaults() {
   return deviceStorage.getItem(ANDROID_PUSH_DEFAULTS_VERSION) === "1";
@@ -11,7 +30,7 @@ function hasAndroidPushDefaults() {
 
 export function defaultsApplyToAndroidPush(pubkey: string) {
   return !!pubkey && isNativeAndroidApp() && hasAndroidPushDefaults()
-    && deviceStorage.getItem(pushPreferenceKey(pubkey)) === null;
+    && pushPreferenceForAccount(pubkey) === null;
 }
 
 export async function initializeAndroidPushDefaults() {
