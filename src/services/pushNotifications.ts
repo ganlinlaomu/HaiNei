@@ -6,7 +6,9 @@ import { debugLog, startupMark } from "@/utils/debugLog";
 import { sha256Hex, signWorkerRequest, signedWorkerPost } from "@/services/workerAuth";
 import { DEFAULT_HAINEI_WORKER_URL, haineiWorkerBaseUrl, resolveHaiNeiWorkerBaseUrl } from "@/services/workerUrl";
 import { friendRepository } from "@/repositories/friendRepository";
-import { defaultsApplyToAndroidPush, pushPreferenceKey } from "@/services/pushPreference";
+import {
+  defaultsApplyToAndroidPush, defaultsApplyToWebPush, pushPreferenceForAccount, setPushPreference,
+} from "@/services/pushPreference";
 import { shallowReactive } from "vue";
 
 const PUSH_ACTION = "hainei_push";
@@ -118,21 +120,27 @@ function reusableSubscription(subscription: PushSubscription, expected: Uint8Arr
 
 export function supportsPushNotifications() {
   if (nativeContainer()) return supportsAndroidPush();
+  return supportsWebPushNotifications();
+}
+
+export function supportsWebPushNotifications() {
   return typeof window !== "undefined"
+    && !nativeContainer()
+    && typeof navigator !== "undefined"
     && "serviceWorker" in navigator
     && "PushManager" in window
     && "Notification" in window;
 }
 
 export function pushEnabledForAccount(pubkey: string) {
-  return !!pubkey && deviceStorage.getItem(pushPreferenceKey(pubkey)) === "1";
+  return !!pubkey && pushPreferenceForAccount(pubkey) === "1";
 }
 
-const androidEnableFlights = shallowReactive(new Map<string, Promise<void>>());
+const pushEnableFlights = shallowReactive(new Map<string, Promise<void>>());
 const ANDROID_PERMISSION_REQUESTED_KEY = "hainei_android_push_permission_requested";
 
-export function androidPushRegistrationInProgress(pubkey: string) {
-  return androidEnableFlights.has(pubkey.toLowerCase());
+export function pushRegistrationInProgress(pubkey: string) {
+  return pushEnableFlights.has(pubkey.toLowerCase());
 }
 
 export async function enableDefaultAndroidPush(
@@ -146,36 +154,44 @@ export async function enableDefaultAndroidPush(
 function enableAndroidPush(
   pubkey: string, signEvent: SignEvent, senders: string[], requestPermission: boolean, ensureCurrent?: () => void,
 ): Promise<void> {
-  const account = pubkey.toLowerCase();
-  const running = androidEnableFlights.get(account);
-  if (running) return running;
-  const flight = (async () => {
+  return runPushEnable(pubkey, async () => {
     ensureCurrent?.();
     if (requestPermission) deviceStorage.setItem(ANDROID_PERMISSION_REQUESTED_KEY, "1");
-    const subscription = await androidSubscription(requestPermission, deviceStorage.getItem(endpointKey(account)) || "");
+    const subscription = await androidSubscription(requestPermission, deviceStorage.getItem(endpointKey(pubkey)) || "");
     ensureCurrent?.();
-    await syncRegisteredPush(subscription, account, signEvent, senders, true, ensureCurrent);
+    await syncRegisteredPush(subscription, pubkey, signEvent, senders, true, ensureCurrent);
     ensureCurrent?.();
-    deviceStorage.setItem(pushPreferenceKey(account), "1");
-  })().finally(() => {
-    androidEnableFlights.delete(account);
+    setPushPreference(pubkey, "1");
   });
-  androidEnableFlights.set(account, flight);
+}
+
+function runPushEnable(pubkey: string, run: () => Promise<void>) {
+  const account = pubkey.toLowerCase();
+  const running = pushEnableFlights.get(account);
+  if (running) return running;
+  const flight = run().finally(() => {
+    pushEnableFlights.delete(account);
+  });
+  pushEnableFlights.set(account, flight);
   return flight;
 }
 
 export async function enablePushNotifications(pubkey: string, signEvent: SignEvent, authorizedSenderPubkeys: string[] = []) {
-  const enabledKey = pushPreferenceKey(pubkey);
-  // Keep a previously registered Android endpoint removable if repair fails.
-  if (!nativeContainer()) deviceStorage.removeItem(enabledKey);
   if (!supportsPushNotifications()) throw new Error("当前浏览器不支持推送通知");
   if (nativeContainer()) {
     return enableAndroidPush(pubkey, signEvent, authorizedSenderPubkeys, true);
   }
-  if (Notification.permission === "denied") throw new Error("推送权限已被浏览器拒绝，请在系统设置中恢复");
-  const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
-  if (permission !== "granted") throw new Error("未授予推送权限");
-  debugLog("system", "push_permission_ok");
+  return registerWebPush(pubkey, async () => {
+    if (pushEnabledForAccount(pubkey)) setPushPreference(pubkey, null);
+    if (Notification.permission === "denied") throw new Error("推送权限已被浏览器拒绝，请在系统设置中恢复");
+    const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+    if (permission !== "granted") throw new Error("未授予推送权限");
+    debugLog("system", "push_permission_ok");
+    return (await prepareWebPush()).subscribe();
+  }, signEvent, async () => authorizedSenderPubkeys);
+}
+
+export async function prepareWebPush() {
   const publicKeyResponse = await pushFetch(`${baseUrl()}/api/push/public-key`, { method: "POST" }, "获取推送公钥超时");
   const publicKeyBody = await responseJson(publicKeyResponse, "获取推送公钥失败");
   const publicKey = String(publicKeyBody?.publicKey || "").trim();
@@ -189,36 +205,69 @@ export async function enablePushNotifications(pubkey: string, signEvent: SignEve
     throw new Error("service worker 未就绪", { cause: error });
   }
   debugLog("system", "push_sw_ready_ok");
-  debugLog("system", "push_subscribe_start");
   const serverKey = applicationServerKey(publicKey);
-  let subscription: PushSubscription;
-  try {
-    const existing = await withTimeout(
-      registration.pushManager.getSubscription(),
-      PUSH_SUBSCRIBE_TIMEOUT_MS,
-      "browser push subscription 失败",
-    );
-    if (existing && reusableSubscription(existing, serverKey)) {
-      subscription = existing;
-    } else {
-      if (existing) {
+  const { pushManager } = registration;
+  const existing = await withTimeout(
+    pushManager.getSubscription(), PUSH_SUBSCRIBE_TIMEOUT_MS, "browser push subscription 失败",
+  );
+  const reusable = existing && reusableSubscription(existing, serverKey) ? existing : null;
+  return {
+    existing: reusable,
+    async subscribe() {
+      if (reusable && Notification.permission === "granted") return reusable;
+      if (existing && !reusable) {
         await withTimeout(existing.unsubscribe(), PUSH_SUBSCRIBE_TIMEOUT_MS, "browser push subscription 失败");
       }
-      subscription = await withTimeout(registration.pushManager.subscribe({
+      // With a new subscription, this call runs directly in the UI click handler.
+      return withTimeout(pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: serverKey,
       }), PUSH_SUBSCRIBE_TIMEOUT_MS, "push subscription 创建超时");
-    }
-  } catch (error) {
-    if (error instanceof Error && error.message === "push subscription 创建超时") throw error;
-    throw new Error("browser push subscription 失败", { cause: error });
-  }
-  debugLog("system", "push_subscribe_ok");
-  debugLog("system", "push_auth_start");
-  await syncRegisteredPush(subscription, pubkey, signEvent, authorizedSenderPubkeys, true);
-  debugLog("system", "push_worker_subscribe_ok");
-  debugLog("system", "push_policy_sync_ok");
-  deviceStorage.setItem(enabledKey, "1");
+    },
+  };
+}
+
+export type PreparedWebPush = Awaited<ReturnType<typeof prepareWebPush>>;
+type LoadPushSenders = () => Promise<string[]>;
+
+export function enablePreparedWebPush(
+  pubkey: string, setup: PreparedWebPush, signEvent: SignEvent, loadSenders: LoadPushSenders, ensureCurrent: () => void,
+) {
+  return registerWebPush(pubkey, () => {
+    if (Notification.permission === "denied") throw new Error("推送权限已被浏览器拒绝，请在系统设置中恢复");
+    return setup.subscribe();
+  }, signEvent, loadSenders, ensureCurrent);
+}
+
+export async function enableDefaultWebPush(
+  pubkey: string, setup: PreparedWebPush, signEvent: SignEvent, loadSenders: LoadPushSenders, ensureCurrent: () => void,
+): Promise<boolean> {
+  const existing = setup.existing;
+  if (!supportsWebPushNotifications() || !defaultsApplyToWebPush(pubkey)
+    || Notification.permission !== "granted" || !existing) return false;
+  await registerWebPush(pubkey, async () => existing, signEvent, loadSenders, ensureCurrent);
+  return true;
+}
+
+function registerWebPush(
+  pubkey: string, subscribe: () => Promise<PushSubscription>, signEvent: SignEvent,
+  loadSenders: LoadPushSenders, ensureCurrent?: () => void,
+) {
+  return runPushEnable(pubkey, async () => {
+    ensureCurrent?.();
+    debugLog("system", "push_subscribe_start");
+    const subscription = await subscribe();
+    ensureCurrent?.();
+    const senders = await loadSenders();
+    ensureCurrent?.();
+    debugLog("system", "push_subscribe_ok");
+    debugLog("system", "push_auth_start");
+    await syncRegisteredPush(subscription, pubkey, signEvent, senders, true, ensureCurrent);
+    ensureCurrent?.();
+    debugLog("system", "push_worker_subscribe_ok");
+    debugLog("system", "push_policy_sync_ok");
+    setPushPreference(pubkey, "1");
+  });
 }
 
 type PolicySync = { running: Promise<boolean>; next?: { senderPubkeys: string[]; signEvent: SignEvent; result: Promise<boolean> } };
@@ -278,7 +327,6 @@ async function runPushAuthorizationPolicySync(
   // The local opt-in flag can outlive a Worker/D1 redeploy. Re-register the
   // browser's existing subscription before refreshing the recipient policy so
   // a valid iOS PWA subscription repairs a missing server-side row automatically.
-  const enabledKey = pushPreferenceKey(pubkey);
   let registration: ServiceWorkerRegistration;
   try {
     registration = await withTimeout(
@@ -295,7 +343,7 @@ async function runPushAuthorizationPolicySync(
     "browser push subscription 失败",
   );
   if (!subscription) {
-    deviceStorage.removeItem(enabledKey);
+    setPushPreference(pubkey, null);
     debugLog("system", "push_subscription_missing", {}, "warn");
     return false;
   }
@@ -410,7 +458,7 @@ export async function disablePushNotifications(pubkey: string, signEvent: SignEv
       await authenticatedPost("/api/push/unsubscribe", { endpoint: subscription.endpoint }, pubkey, signEvent);
     }
   }
-  deviceStorage.setItem(pushPreferenceKey(pubkey), "0");
+  setPushPreference(pubkey, "0");
   deviceStorage.removeItem(endpointKey(pubkey));
   deviceStorage.removeItem(presenceTokenKey(pubkey));
   deviceStorage.removeItem(syncMetadataKey(pubkey));

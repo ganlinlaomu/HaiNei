@@ -28,7 +28,7 @@ vi.mock("@/repositories/friendRepository", () => ({
 import { defaultsApplyToAndroidPush, initializeAndroidPushDefaults, pushPreferenceKey } from "@/services/pushPreference";
 import { rememberDeviceAccount } from "@/services/accountRegistry";
 import {
-  androidPushRegistrationInProgress,
+  pushRegistrationInProgress,
   disablePushNotifications,
   enableDefaultAndroidPush,
   enablePushNotifications,
@@ -79,7 +79,7 @@ describe("default Android message reminders", () => {
     await initializeAndroidPushDefaults();
     const automatic = enableDefaultAndroidPush(ACCOUNT, sign, [OTHER], ensureCurrent);
     const manual = enablePushNotifications(ACCOUNT, sign, [OTHER]);
-    expect(androidPushRegistrationInProgress(ACCOUNT)).toBe(true);
+    expect(pushRegistrationInProgress(ACCOUNT)).toBe(true);
     expect(pushEnabledForAccount(ACCOUNT)).toBe(false);
     await Promise.all([automatic, manual]);
 
@@ -87,7 +87,7 @@ describe("default Android message reminders", () => {
     expect(fetch).toHaveBeenCalledOnce();
     expect(controlDirectPush).toHaveBeenCalledExactlyOnceWith(ENDPOINT, TOKEN);
     expect(pushEnabledForAccount(ACCOUNT)).toBe(true);
-    expect(androidPushRegistrationInProgress(ACCOUNT)).toBe(false);
+    expect(pushRegistrationInProgress(ACCOUNT)).toBe(false);
 
     await disablePushNotifications(ACCOUNT, sign);
     await enableDefaultAndroidPush(ACCOUNT, sign, [OTHER], ensureCurrent);
