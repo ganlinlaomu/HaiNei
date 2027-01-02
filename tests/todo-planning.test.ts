@@ -66,7 +66,7 @@ describe("to-do planning", () => {
     expect(planner).toContain('emit("add", date.getTime());');
     expect(planner).toContain('date.setHours(9, 0, 0, 0);');
     expect(view).toContain('@add="createTodoForDate"');
-    expect(view).toContain('editor.value.tasks.push({ id: crypto.randomUUID(), text: "", done: false, due });');
+    expect(view).toContain('editor.value.tasks.push({ id: randomId(), text: "", done: false, due });');
     expect(planner).toContain('document.addEventListener("visibilitychange", refreshToday)');
     expect(planner).toContain('refreshTimer = setInterval(refreshToday, 60_000)');
     expect(planner).toContain('dateAtIndex.setDate(dateAtIndex.getDate() + index)');

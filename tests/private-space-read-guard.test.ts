@@ -24,7 +24,7 @@ describe("PR-FIX-C: source-linked DM read boundaries", () => {
     expect(screen).toContain("sourceFocusReadSuppressed.value = true");
     expect(screen).toContain("sourceFocusReadSuppressed.value = false");
     expect(screen).toContain("canMarkConversationTailRead({");
-    expect(screen).toContain("const latest = windowMessages.value.filter(");
+    expect(screen).toContain("const latest = lastItem(windowMessages.value.filter(");
     expect(screen).toContain("if (!sourceFocusReadSuppressed.value)");
     expect(store).toContain("if (readThrough && !requestedReadThrough && !optimisticSent) return;");
     expect(store).toContain("const optimisticSent = readThrough?.outgoing?.state");
