@@ -27,6 +27,7 @@
 
 <script setup lang="ts">
 import { directAndroidPush } from "@/services/androidPush";
+import { withTimeout } from "@/utils/withTimeout";
 import { computed, ref, watch } from "vue";
 import {
   disablePushNotifications,
@@ -65,7 +66,8 @@ const pushHelpText = computed(() => props.isNativeApp
   : pushSupported ? "需要你主动授权浏览器通知权限" : "当前浏览器不支持 Web Push");
 
 async function acceptedSenders(account: string) {
-  if (friendships.loadedFor !== account || !friendships.authorizationReady) await friendships.load(account);
+  const ready = await withTimeout(friendships.ensureLoaded(account), 10_000, "读取好友推送权限超时，请重试");
+  if (!ready || keyStore.pkHex !== account) throw new Error("无法读取当前账号的好友推送权限，请重试");
   return friendships.records
     .filter(record => record.state === "accepted")
     .map(record => record.peerPubkey);
@@ -133,9 +135,14 @@ async function togglePush(disable = false) {
   pushBusy.value = true;
   try {
     const repair = !disable && pushEnabled.value && pushHealth.value === "error";
-    if (pushEnabled.value && !repair) await disablePushNotifications(account, event => keyStore.signEvent(event));
-    else {
-      await enablePushNotifications(account, event => keyStore.signEvent(event), await acceptedSenders(account));
+    if (pushEnabled.value && !repair) {
+      pushTestResult.value = "正在取消本机推送注册…";
+      await disablePushNotifications(account, event => keyStore.signEvent(event));
+    } else {
+      pushTestResult.value = "正在读取好友推送权限…";
+      const senders = await acceptedSenders(account);
+      pushTestResult.value = props.isNativeApp ? "正在确认通知权限并注册本机推送…" : "正在注册本机推送…";
+      await enablePushNotifications(account, event => keyStore.signEvent(event), senders);
     }
     if (keyStore.pkHex !== account) return;
     pushEnabled.value = pushEnabledForAccount(account);
@@ -146,7 +153,8 @@ async function togglePush(disable = false) {
     if (keyStore.pkHex === account) {
       pushEnabled.value = pushEnabledForAccount(account);
       pushHealth.value = pushEnabled.value ? "error" : "idle";
-      ui.addToast(error instanceof Error ? error.message : "推送设置失败", 2_500, "error");
+      pushTestResult.value = error instanceof Error ? error.message : "推送设置失败";
+      ui.addToast(pushTestResult.value, 2_500, "error");
     }
   } finally {
     pushBusy.value = false;

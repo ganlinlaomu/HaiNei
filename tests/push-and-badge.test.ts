@@ -1,6 +1,7 @@
+import "fake-indexeddb/auto";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
+import { finalizeEvent, generateSecretKey, getPublicKey, type EventTemplate, type VerifiedEvent } from "nostr-tools";
 import { handleRequest } from "../worker/src/index";
 import {
   createVapidHeaders,
@@ -423,6 +424,49 @@ describe("privacy-preserving push and badge", () => {
       vi.doUnmock("@capacitor/push-notifications");
       vi.unstubAllEnvs();
     }
+  });
+
+  it("does not send a push request after its Android signing deadline", async () => {
+    vi.stubGlobal("window", { location: { origin: "https://app.test" }, Capacitor: {
+      isNativePlatform: () => true, getPlatform: () => "android", isPluginAvailable: () => true,
+    } });
+    localStorage.setItem(`hainei_push_endpoint_${ACCOUNT}`, "android:" + "c".repeat(64));
+    const post = vi.fn();
+    vi.stubGlobal("fetch", post);
+    vi.useFakeTimers();
+    let finishSigning!: () => void;
+    const sign = vi.fn((event: EventTemplate) =>
+      new Promise<VerifiedEvent>(resolve => {
+        finishSigning = () => resolve({ ...event, pubkey: ACCOUNT, id: "id", sig: "sig" } as any);
+      }));
+    const result = expect(testPushNotification(ACCOUNT, sign)).rejects.toThrow("等待推送授权签名超时");
+    await vi.waitFor(() => expect(sign).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(30_000);
+    await result;
+    finishSigning();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("times out an Android push response that stalls after headers", async () => {
+    vi.stubGlobal("window", { location: { origin: "https://app.test" }, Capacitor: {
+      isNativePlatform: () => true, getPlatform: () => "android", isPluginAvailable: () => true,
+    } });
+    localStorage.setItem(`hainei_push_endpoint_${ACCOUNT}`, "android:" + "c".repeat(64));
+    const post = vi.fn((_url: string, init: RequestInit) => Promise.resolve(new Response(new ReadableStream({
+      start(controller) {
+        init.signal!.addEventListener("abort", () => controller.error(init.signal!.reason), { once: true });
+      },
+    }))));
+    vi.stubGlobal("fetch", post);
+    vi.useFakeTimers();
+    const result = expect(testPushNotification(ACCOUNT,
+      async event => ({ ...event, pubkey: ACCOUNT, id: "id", sig: "sig" }) as any))
+      .rejects.toThrow("推送服务请求超时");
+    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(15_000);
+    await result;
+    expect(post.mock.calls[0][1].signal?.aborted).toBe(true);
   });
 
   function addSubscription(db: PushD1, endpoint = "https://web.push.apple.com/QWxhZGRpbjpvcGVuIHNlc2FtZQ") {

@@ -11,9 +11,11 @@ const plugin = {
   checkPermissions: vi.fn(async () => ({ receive: "denied" })),
   requestPermissions: vi.fn(async () => ({ receive: "denied" })),
   register: vi.fn(),
+  createChannel: vi.fn(),
 };
 
 beforeEach(() => {
+  plugin.checkPermissions.mockResolvedValue({ receive: "denied" });
   vi.stubEnv("VITE_ANDROID_FCM", "true");
   vi.stubGlobal("window", {
     Capacitor: { isNativePlatform: () => true, getPlatform: () => "android", isPluginAvailable: () => true },
@@ -24,6 +26,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.doUnmock("@capacitor/push-notifications");
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -61,9 +64,22 @@ it("forwards notification taps and token rotation independently", async () => {
 it("creates and reuses a direct endpoint without Firebase registration", async () => {
   vi.stubEnv("VITE_ANDROID_FCM", "");
   plugin.checkPermissions.mockResolvedValue({ receive: "granted" });
-  Object.assign(plugin, { createChannel: vi.fn() });
   const first = await androidSubscription(true);
   expect(first.endpoint).toMatch(/^android:[a-f0-9]{64}$/);
   expect((await androidSubscription(false, first.endpoint)).endpoint).toBe(first.endpoint);
   expect(plugin.register).not.toHaveBeenCalled();
+});
+
+
+it("lets Android push be retried after a system permission check stalls", async () => {
+  vi.stubEnv("VITE_ANDROID_FCM", "");
+  vi.useFakeTimers();
+  plugin.checkPermissions.mockResolvedValue({ receive: "granted" })
+    .mockImplementationOnce(() => new Promise(() => {}));
+  const subscription = androidSubscription(true);
+  const result = expect(subscription).rejects.toThrow("读取 Android 通知权限超时");
+  await vi.waitFor(() => expect(plugin.checkPermissions).toHaveBeenCalledOnce());
+  await vi.advanceTimersByTimeAsync(10_000);
+  await result;
+  await expect(androidSubscription(true)).resolves.toMatchObject({ endpoint: expect.stringMatching(/^android:/) });
 });
