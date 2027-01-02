@@ -7,7 +7,7 @@ describe("Android Capacitor build", () => {
   it("keeps the native shell configuration minimal and points at Vite output", () => {
     const config = JSON.parse(readFileSync(join(process.cwd(), "capacitor.config.json"), "utf8"));
     expect(config).toMatchObject({
-      appId: "cafe.aso.hainei",
+      appId: "app.hainei",
       appName: "海内",
       webDir: "dist",
       android: { allowMixedContent: false },
@@ -40,7 +40,7 @@ describe("Android Capacitor build", () => {
     expect(workflow).toContain("HAINEI_SIGNING_READY");
     expect(workflow).toContain("artifacts/HaiNei.apk");
     expect(workflow).toContain("artifacts/update.json");
-    expect(workflow).toContain("android-latest");
+    expect(workflow).toContain("hainei-android-latest");
     expect(workflow).toContain("generate-android-update-manifest.mjs");
   });
 

@@ -1,7 +1,7 @@
 {
   "name": "closed-community-pwa",
-  "version": "0.1.240",
-  "releaseSummary": "连接设置支持在本机单独停用系统 Relay，停用后不再连接或重试",
+  "version": "0.1.241",
+  "releaseSummary": "Android 应用 ID 更新为 app.hainei。原应用的账号和本机资料需迁移。",
   "private": true,
   "scripts": {
     "postinstall": "node scripts/patch-trystero-nostr.js",

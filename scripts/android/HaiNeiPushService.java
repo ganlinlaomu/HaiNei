@@ -1,4 +1,4 @@
-package cafe.aso.hainei;
+package app.hainei;
 
 import android.app.*;
 import android.content.Intent;
@@ -30,7 +30,7 @@ public class HaiNeiPushService extends Service {
 
     private NotificationCompat.Builder notification(String channel, String body, boolean openMessages) {
         Intent intent = new Intent(this, MainActivity.class);
-        if (openMessages) intent.setAction("cafe.aso.hainei.OPEN_MESSAGES");
+        if (openMessages) intent.setAction("app.hainei.OPEN_MESSAGES");
         PendingIntent tap = PendingIntent.getActivity(this, openMessages ? 1 : 0, intent,
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new NotificationCompat.Builder(this, channel)

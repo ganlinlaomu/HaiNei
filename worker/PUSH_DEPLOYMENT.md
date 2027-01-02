@@ -122,7 +122,7 @@ npm exec wrangler -- deploy --config worker/wrangler.toml
 
 设置以下两项凭据后重新构建可改用 Firebase Cloud Messaging HTTP v1，此模式需要设备有可用的 Google Play 服务。独立的 Android 6 GeckoView 兼容包不使用 Capacitor。浏览器继续使用 VAPID。
 
-1. 在 Firebase 项目注册 Android 应用 `cafe.aso.hainei`，下载客户端 `google-services.json`。将该文件的单行 Base64 放进 GitHub Actions 仓库 Secret `HAINEI_GOOGLE_SERVICES_BASE64`。工作流校验包名，构建前端时设置 `VITE_ANDROID_FCM=true`，并把文件放到生成的 `android/app/`。缺少配置时，APK 使用上述常驻连接。
+1. 在 Firebase 项目注册 Android 应用 `app.hainei`，下载客户端 `google-services.json`。将该文件的单行 Base64 放进 GitHub Actions 仓库 Secret `HAINEI_GOOGLE_SERVICES_BASE64`。工作流校验包名，构建前端时设置 `VITE_ANDROID_FCM=true`，并把文件放到生成的 `android/app/`。缺少配置时，APK 使用上述常驻连接。
 2. 在同一项目启用 Firebase Cloud Messaging API，给专用服务账号授予发送消息的权限。将服务账号 JSON 作为下列命令的标准输入。它包含私钥，只交给 Worker，不能放进客户端、Git 或日志。
 
    ```sh

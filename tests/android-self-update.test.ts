@@ -10,7 +10,7 @@ function makeAndroidFixture() {
   const root = mkdtempSync(join(tmpdir(), "hainei-android-update-"));
   tempRoots.push(root);
   const app = join(root, "android", "app");
-  mkdirSync(join(app, "src", "main", "java", "cafe", "aso", "hainei"), { recursive: true });
+  mkdirSync(join(app, "src", "main", "java", "app", "hainei"), { recursive: true });
   mkdirSync(join(app, "src", "main", "res"), { recursive: true });
   writeFileSync(
     join(app, "src", "main", "AndroidManifest.xml"),
@@ -24,7 +24,7 @@ function makeAndroidFixture() {
     join(app, "build.gradle"),
     `android {
   defaultConfig {
-    applicationId = "cafe.aso.hainei"
+    applicationId = "app.hainei"
     versionCode = 1
     versionName = "1.0"
   }
@@ -64,11 +64,11 @@ describe("Android self update", () => {
     const manifest = readFileSync(join(root, "android", "app", "src", "main", "AndroidManifest.xml"), "utf8");
     const gradle = readFileSync(join(root, "android", "app", "build.gradle"), "utf8");
     const activity = readFileSync(
-      join(root, "android", "app", "src", "main", "java", "cafe", "aso", "hainei", "MainActivity.java"),
+      join(root, "android", "app", "src", "main", "java", "app", "hainei", "MainActivity.java"),
       "utf8"
     );
     const plugin = readFileSync(
-      join(root, "android", "app", "src", "main", "java", "cafe", "aso", "hainei", "HaiNeiUpdaterPlugin.java"),
+      join(root, "android", "app", "src", "main", "java", "app", "hainei", "HaiNeiUpdaterPlugin.java"),
       "utf8"
     );
     const paths = readFileSync(
@@ -77,10 +77,12 @@ describe("Android self update", () => {
     );
 
     expect(manifest).toContain("android.permission.REQUEST_INSTALL_PACKAGES");
-    expect(manifest).toContain('android:authorities="cafe.aso.hainei.fileprovider"');
+    expect(manifest).toContain('android:authorities="app.hainei.fileprovider"');
     expect(activity).toContain("registerPlugin(HaiNeiUpdaterPlugin.class)");
     expect(plugin).toContain('@CapacitorPlugin(name = "HaiNeiUpdater")');
     expect(plugin).toContain("SHA-256");
+    expect(plugin).toContain("getPackageArchiveInfo(apkFile.getAbsolutePath(), 0)");
+    expect(plugin).toContain("getContext().getPackageName().equals(candidate.packageName)");
     expect(plugin).toContain("canRequestPackageInstalls()");
     expect(paths).toContain('<cache-path name="updates" path="updates/" />');
     expect(gradle).toContain("versionCode = 100123");
@@ -129,7 +131,7 @@ describe("Android self update", () => {
     expect(manifest).toMatchObject({
       versionCode: 100125,
       versionName: "0.1.5+125",
-      apkUrl: "https://github.com/ganlinlaomu/HaiNei/releases/download/android-latest/HaiNei.apk",
+      apkUrl: "https://github.com/ganlinlaomu/HaiNei/releases/download/hainei-android-latest/HaiNei.apk",
       sha256: sha,
       commit: "abc123",
       notes: "quoted replies and updater",
@@ -138,7 +140,7 @@ describe("Android self update", () => {
 
   it("keeps update discovery restricted to the HaiNei rolling release", () => {
     const service = readFileSync(join(process.cwd(), "src", "services", "androidUpdater.ts"), "utf8");
-    expect(service).toContain("releases/download/android-latest/");
+    expect(service).toContain("releases/download/hainei-android-latest/");
     expect(service).toContain("manifest.versionCode <= current.versionCode");
     expect(service).toContain('/^[a-f0-9]{64}$/i');
     expect(service).toContain("plugin.installApk({ url: update.apkUrl, sha256: update.sha256 })");
