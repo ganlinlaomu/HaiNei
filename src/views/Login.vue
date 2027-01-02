@@ -96,11 +96,13 @@
       <LoginMethodsScreen
         v-else-if="step === 'methods'"
         :google-available="googleRecoveryEnabled"
+        :signer-available="androidSignerAvailable"
         :device-pair-path="DEVICE_PAIR_PATH"
         :loading="loading"
         @back="back"
         @scan="openDevicePair"
         @google="beginGoogleRecovery"
+        @signer="doLoginWithAndroidSigner"
         @private-key="go('private-key')"
         @create="startRegistration"
       >
@@ -161,6 +163,7 @@ import { computed, defineAsyncComponent, defineComponent, h, nextTick, onBeforeU
 import { generateSecretKey, nip19 } from "nostr-tools";
 import { useRoute, useRouter } from "vue-router";
 import { useKeyStore } from "@/stores/keys";
+import { supportsAndroidSigner } from "@/services/androidSigner";
 import { accountColor, accountDisplayName, accountInitial } from "@/services/accountRegistry";
 import { saveNewAccountProfile } from "@/services/newAccountProfile";
 import { createAvatarThumb } from "@/utils/avatarThumb";
@@ -176,7 +179,7 @@ import AccountListScreen from "@/components/login/AccountListScreen.vue";
 const GoogleRecoveryPanel = defineAsyncComponent(() => import("@/components/GoogleRecoveryPanel.vue"));
 import { logger } from "@/utils/logger";
 
-type LoginMethod = "private-key" | "unlock" | "switch" | "register" | "google";
+type LoginMethod = "private-key" | "unlock" | "switch" | "register" | "google" | "nip55";
 type LoginStep = "welcome" | "create-name" | "create-backup" | "methods" | "private-key" | "accounts";
 type GooglePanel = { begin?: () => Promise<void> };
 
@@ -202,6 +205,7 @@ const nativeContainer = (window as Window & {
   Capacitor?: { isNativePlatform?: () => boolean };
 }).Capacitor?.isNativePlatform?.() === true;
 const googleRecoveryEnabled = !!googleClientId && !nativeContainer;
+const androidSignerAvailable = supportsAndroidSigner();
 
 // Sign-up keeps the new key in memory only; nothing is stored until "进入".
 const pendingSecretHex = ref("");
@@ -406,6 +410,23 @@ async function finishGoogleRecovery(payload: { skHex: string; backupId: string; 
       : "Google 账号恢复失败，请重试。";
   } finally {
     payload.skHex = "";
+    loading.value = false;
+    loginStatus.value = "";
+  }
+}
+
+async function doLoginWithAndroidSigner() {
+  if (loading.value || !androidSignerAvailable) return;
+  loading.value = true;
+  errorMessage.value = "";
+  loginStatus.value = "请在签名器中选择账号并授权…";
+  try {
+    await ks.loginWithAndroidSigner();
+    await finishLogin();
+  } catch (error) {
+    logLoginFailure("nip55", "connect", error);
+    errorMessage.value = error instanceof Error ? error.message : "签名器登录失败，请重试。";
+  } finally {
     loading.value = false;
     loginStatus.value = "";
   }

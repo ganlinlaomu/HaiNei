@@ -1,7 +1,10 @@
 import { clearAccountDeviceData } from "@/services/accountDeviceData";
 import { prepareAccountLock } from "@/services/accountLifecycle";
 import { flushDeviceWrites } from "@/services/deviceStorage";
-import { unlockLocalVault, lockLocalVault, migrateLocalVault } from "@/services/localVault";
+import {
+  deriveLocalVaultKey, hasLocalVaultContent, unlockLocalVault, unlockLocalVaultWithKey, lockLocalVault, migrateLocalVault,
+} from "@/services/localVault";
+import { androidSignerNip44, connectAndroidSigner, signWithAndroidSigner, supportsAndroidSigner } from "@/services/androidSigner";
 import { db, type AccountStateNamespace } from "@/db/dexie";
 import { defineStore } from "pinia";
 import * as nostr from "nostr-tools";
@@ -57,6 +60,7 @@ import {
 } from "@/services/biometricUnlock";
 import {
   hasDevicePrivateKey,
+  hasSignerVaultKey,
   removeDevicePrivateKey,
   storeDevicePrivateKey,
   unlockDevicePrivateKey,
@@ -85,6 +89,31 @@ let biometricUnlockFlight: { account: string; promise: Promise<void> } | null = 
 const remoteSignerReconnectFlights = new Map<string, Promise<boolean>>();
 const remoteSignerLastReconnectAt = new Map<string, number>();
 const REMOTE_SIGNER_PREWARM_COOLDOWN_MS = 15_000;
+const signerVaultFlag = (account: string) => `hainei_signer_vault_${account}`;
+
+async function prepareAndroidSignerVault(account: string, unlockedPrivateKey = "") {
+  if (!await hasSignerVaultKey(account)) {
+    let previousSecret = unlockedPrivateKey;
+    if (!previousSecret && await hasDevicePrivateKey(account)) {
+      previousSecret = await unlockDevicePrivateKey(account);
+    }
+    if (!previousSecret && await hasRemoteSignerCredential(account)) {
+      previousSecret = (await unlockRemoteSignerCredential(account)).clientSecretHex;
+    }
+    if (!previousSecret && await hasLocalVaultContent(db, account)) {
+      throw new Error("此账号在本机已有加密数据。请先用原方式解锁，在账号安全里选择「本机保持登录」，再用签名器登录。");
+    }
+    const key = previousSecret
+      ? await deriveLocalVaultKey(account, previousSecret)
+      : crypto.getRandomValues(new Uint8Array(32));
+    try {
+      await storeDevicePrivateKey(account, nostr.utils.bytesToHex(key), "signer-vault");
+    } finally {
+      key.fill(0);
+    }
+  }
+  await putDeviceValue(signerVaultFlag(account), "1");
+}
 
 /**
  * Re-encrypt a password-protected key written with fewer PBKDF2 rounds.
@@ -127,7 +156,8 @@ export const useKeyStore = defineStore("keys", {
   state: () => ({
     skHex: "" as string,
     pkHex: "" as string,
-    loginMethod: "" as "private-key" | "nip46" | "",
+    loginMethod: "" as "private-key" | "nip46" | "nip55" | "",
+    androidSignerPackage: "",
     remoteSignerConnected: false as boolean,
     accounts: listDeviceAccounts() as DeviceAccount[],
     sessionGeneration: 0,
@@ -150,6 +180,7 @@ export const useKeyStore = defineStore("keys", {
     supportsNip44(): boolean {
       if (!this.isLoggedIn) return false;
       if (this.loginMethod === "private-key") return !!this.skHex;
+      if (this.loginMethod === "nip55") return !!this.androidSignerPackage && this.isUnlocked;
       return this.loginMethod === "nip46" && this.isUnlocked;
     }
   },
@@ -170,7 +201,12 @@ export const useKeyStore = defineStore("keys", {
         startupMark(name, { durationMs: Date.now() - stepStarted });
         stepStarted = Date.now();
       };
-      await unlockLocalVault(pk, vaultSecretHex, isCurrent);
+      if (this.loginMethod === "nip55" || deviceStorage.getItem(signerVaultFlag(pk)) === "1") {
+        const key = await unlockDevicePrivateKey(pk, "signer-vault");
+        unlockLocalVaultWithKey(pk, key, isCurrent);
+      } else {
+        await unlockLocalVault(pk, vaultSecretHex, isCurrent);
+      }
       step("vault_unlocked");
       if (!isCurrent()) return;
       await migrateLocalVault(db, pk);
@@ -493,6 +529,7 @@ export const useKeyStore = defineStore("keys", {
       this.accounts = await rememberDeviceAccount({
         pubkey: this.pkHex,
         authType: this.loginMethod,
+        ...(this.loginMethod === "nip55" ? { signerPackage: this.androidSignerPackage } : {}),
         hasEncryptedKey: hasEncryptedKey(this.pkHex),
         credentialMode: this.credentialMode,
         lastUsedAt: Date.now(),
@@ -561,6 +598,7 @@ export const useKeyStore = defineStore("keys", {
       this.skHex = "";
       this.pkHex = "";
       this.loginMethod = "";
+      this.androidSignerPackage = "";
       this.remoteSignerConnected = false;
       this.loginTimestamp = 0;
       this.isEncrypted = false;
@@ -575,6 +613,11 @@ export const useKeyStore = defineStore("keys", {
       // Auto-lock calls selectRememberedAccount with the current pubkey.
       // Reset the unlocked session, but keep its Web Push endpoint subscribed.
       const changingAccount = !!this.pkHex && this.pkHex.toLowerCase() !== account.pubkey.toLowerCase();
+
+      if (account.authType === "nip55") {
+        await this.activateAndroidSigner(account.pubkey, account.signerPackage || "");
+        return "connected" as const;
+      }
 
       if (account.authType === "nip46") {
         if (!nip46FeatureEnabled()) throw new Error("远程签名器 Beta 当前未启用");
@@ -713,6 +756,10 @@ export const useKeyStore = defineStore("keys", {
       const account = pubkey.toLowerCase();
       if (this.pkHex === account) await this.clearActiveSession();
       await clearAccountDeviceData(account);
+      await Promise.all([
+        removeDevicePrivateKey(account, "signer-vault"),
+        removeDeviceValue(signerVaultFlag(account)),
+      ]);
       await this.removeAccountFromDevice(account);
     },
 
@@ -850,6 +897,10 @@ export const useKeyStore = defineStore("keys", {
         const conversationKey = nostr.nip44.v2.utils.getConversationKey(nostr.utils.hexToBytes(this.skHex), senderPubHex);
         return nostr.nip44.v2.decrypt(ciphertext, conversationKey);
       }
+      if (this.loginMethod === "nip55") {
+        return this.runAndroidSignerOperation((signer, account) =>
+          androidSignerNip44(signer, account, "nip44_decrypt", senderPubHex, ciphertext));
+      }
       if (this.loginMethod === "nip46") {
         const account = this.pkHex;
         return this.runRemoteSignerOperation(() => remoteNip44Decrypt(account, senderPubHex, ciphertext));
@@ -863,6 +914,10 @@ export const useKeyStore = defineStore("keys", {
         if (!this.skHex) throw new Error("私钥登录但未找到私钥");
         const conversationKey = nostr.nip44.v2.utils.getConversationKey(nostr.utils.hexToBytes(this.skHex), recipientPubHex);
         return nostr.nip44.v2.encrypt(plaintext, conversationKey);
+      }
+      if (this.loginMethod === "nip55") {
+        return this.runAndroidSignerOperation((signer, account) =>
+          androidSignerNip44(signer, account, "nip44_encrypt", recipientPubHex, plaintext));
       }
       if (this.loginMethod === "nip46") {
         const account = this.pkHex;
@@ -880,6 +935,10 @@ export const useKeyStore = defineStore("keys", {
       if (this.loginMethod === "private-key") {
         if (!this.skHex) throw new Error("私钥登录但未找到私钥");
         return finalizeEvent(event, nostr.utils.hexToBytes(this.skHex));
+      }
+
+      if (this.loginMethod === "nip55") {
+        return this.runAndroidSignerOperation((signer, account) => signWithAndroidSigner(signer, account, event));
       }
 
       if (this.loginMethod === "nip46") {
@@ -908,6 +967,67 @@ export const useKeyStore = defineStore("keys", {
       }
 
       throw new Error(`未知的登录方式: ${this.loginMethod}`);
+    },
+
+    async runAndroidSignerOperation<T>(operation: (signer: string, account: string) => Promise<T>) {
+      const { pkHex, androidSignerPackage, sessionGeneration } = this;
+      if (!pkHex || this.loginMethod !== "nip55" || !androidSignerPackage || !this.isUnlocked) {
+        throw new Error("当前 Android 签名器账号不可用");
+      }
+      const result = await operation(androidSignerPackage, pkHex);
+      if (this.pkHex !== pkHex || this.sessionGeneration !== sessionGeneration || this.loginMethod !== "nip55") {
+        throw new Error("account_session_changed");
+      }
+      return result;
+    },
+
+    async loginWithAndroidSigner() {
+      const generation = this.sessionGeneration;
+      const { account, signerPackage } = await connectAndroidSigner();
+      if (this.sessionGeneration !== generation) throw new Error("登录账号已变化，请重试");
+      await prepareAndroidSignerVault(account, this.pkHex === account && this.isUnlocked ? this.skHex : "");
+      if (this.sessionGeneration !== generation) throw new Error("登录账号已变化，请重试");
+      await this.activateAndroidSigner(account, signerPackage);
+    },
+
+    async activateAndroidSigner(account: string, signerPackage: string) {
+      if (!supportsAndroidSigner() || !signerPackage || !await hasSignerVaultKey(account)) {
+        throw new Error("本机签名器登录凭据不可用，请重新授权");
+      }
+      const previous = this.pkHex;
+      if (previous) {
+        if (previous !== account) await this.releaseCurrentPush();
+        await prepareAccountLock(previous);
+        await flushDeviceWrites();
+        this.resetAccountStores(previous);
+        if (this.loginMethod === "nip46") await disconnectRemoteSigner(previous);
+      }
+
+      this.skHex = "";
+      this.pkHex = account;
+      this.loginMethod = "nip55";
+      this.androidSignerPackage = signerPackage;
+      this.remoteSignerConnected = false;
+      this.loginTimestamp = Math.floor(Date.now() / 1000);
+      this.isEncrypted = true;
+      this.isUnlocked = true;
+      this.credentialMode = "device";
+      try {
+        await this.loadAccountStores(account);
+        await this.rememberCurrentAccount();
+        await this.persistActiveSession();
+        logAccountLogin(previous, account, this.loginMethod);
+      } catch (error) {
+        this.resetAccountStores(account);
+        this.pkHex = "";
+        this.loginMethod = "";
+        this.androidSignerPackage = "";
+        this.isEncrypted = false;
+        this.isUnlocked = false;
+        this.credentialMode = "session";
+        await this.clearPersistedSession();
+        throw error;
+      }
     },
 
     async loginWithNip46(bunkerInput: string) {
@@ -1151,6 +1271,18 @@ export const useKeyStore = defineStore("keys", {
             reason: "stale_auth_type"
           }, "warn");
           await this.clearActiveSession();
+          this.isRestored = true;
+          return;
+        }
+
+        if (storedMethod === "nip55") {
+          const account = listDeviceAccounts().find(item => item.pubkey === pk.toLowerCase() && item.authType === "nip55");
+          if (!account?.signerPackage || !supportsAndroidSigner() || !await hasSignerVaultKey(account.pubkey)) {
+            await this.clearActiveSession();
+            this.isRestored = true;
+            return;
+          }
+          await this.activateAndroidSigner(account.pubkey, account.signerPackage);
           this.isRestored = true;
           return;
         }

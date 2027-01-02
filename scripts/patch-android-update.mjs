@@ -49,6 +49,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(HaiNeiUpdaterPlugin.class);
         registerPlugin(HaiNeiPushPlugin.class);
         registerPlugin(HaiNeiUnreadPlugin.class);
+        registerPlugin(HaiNeiSignerPlugin.class);
         super.onCreate(savedInstanceState);
     }
 
@@ -283,6 +284,7 @@ if (pushOrigin.protocol !== "https:") throw new Error("Push requires HTTPS");
 for (const file of [
   "HaiNeiPushPlugin.java",
   "HaiNeiPushService.java",
+  "HaiNeiSignerPlugin.java",
   "HaiNeiUnread.java",
   "HaiNeiUnreadPlugin.java",
   "HaiNeiUnreadWidget.java",
@@ -294,6 +296,20 @@ for (const file of [
 fs.cpSync(new URL("./android/res/", import.meta.url), path.join(appRoot, "src", "main", "res"), { recursive: true });
 
 let manifest = fs.readFileSync(manifestPath, "utf8");
+if (!manifest.includes('android:scheme="nostrsigner"')) {
+  const signerQuery = `
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="nostrsigner" />
+        </intent>`;
+  manifest = manifest.includes("</queries>")
+    ? manifest.replace("</queries>", `${signerQuery}
+    </queries>`)
+    : manifest.replace("<application", `<queries>${signerQuery}
+    </queries>
+    <application`);
+}
 if (!manifest.includes("android.permission.REQUEST_INSTALL_PACKAGES")) {
   manifest = manifest.replace(
     "<application",

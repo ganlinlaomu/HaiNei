@@ -2,12 +2,13 @@ import { deviceStorage, putDeviceValue } from "@/services/deviceStorage";
 
 const ACCOUNT_REGISTRY_KEY = "hainei_device_accounts";
 
-export type AccountAuthType = "private-key" | "nip46";
+export type AccountAuthType = "private-key" | "nip46" | "nip55";
 export type AccountCredentialMode = "device" | "password" | "passkey" | "session";
 
 export interface DeviceAccount {
   pubkey: string;
   authType: AccountAuthType;
+  signerPackage?: string;
   hasEncryptedKey: boolean;
   credentialMode: AccountCredentialMode;
   lastUsedAt: number;
@@ -40,7 +41,9 @@ function validAccount(value: unknown): value is DeviceAccount {
   const account = value as Partial<DeviceAccount>;
   return typeof account.pubkey === "string"
     && /^[0-9a-f]{64}$/i.test(account.pubkey)
-    && (account.authType === "private-key" || account.authType === "nip46")
+    && (account.authType === "private-key" || account.authType === "nip46"
+      || (account.authType === "nip55" && typeof account.signerPackage === "string"
+        && /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(account.signerPackage)))
     && typeof account.hasEncryptedKey === "boolean"
     && Number.isFinite(account.lastUsedAt);
 }
@@ -102,6 +105,7 @@ export async function updateDeviceAccountPresentation(
   const next: DeviceAccount = {
     pubkey: current.pubkey,
     authType: current.authType,
+    ...(current.signerPackage ? { signerPackage: current.signerPackage } : {}),
     hasEncryptedKey: current.hasEncryptedKey,
     credentialMode: current.credentialMode,
     lastUsedAt: current.lastUsedAt,
