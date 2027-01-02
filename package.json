@@ -1,7 +1,7 @@
 {
   "name": "closed-community-pwa",
-  "version": "0.1.242",
-  "releaseSummary": "修复 Android 开启推送时可能一直显示处理中。失败时显示具体原因，支持重试。",
+  "version": "0.1.243",
+  "releaseSummary": "修复正式版 Android 推送组件加载超时，恢复后台通知的开启与关闭。",
   "private": true,
   "scripts": {
     "postinstall": "node scripts/patch-trystero-nostr.js",

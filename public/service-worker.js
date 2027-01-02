@@ -2,8 +2,8 @@
  * Clean & Stable Service Worker
  * ====================================================== */
 
-const VERSION = "0.1.242"; // ⚠️ 更新代码时同步修改此版本号
-const BUILD_ID = "source-0166ffc178f55c1b"; // Replaced by scripts/update-sw-version.js on every production build
+const VERSION = "0.1.243"; // ⚠️ 更新代码时同步修改此版本号
+const BUILD_ID = "source-a38c8798674bde19"; // Replaced by scripts/update-sw-version.js on every production build
 const CACHE_PREFIX = 'closed-community-pwa';
 const ASSETS_CACHE = `${CACHE_PREFIX}-assets-${VERSION}-${BUILD_ID}`;
 const HTML_CACHE = `${CACHE_PREFIX}-html-${VERSION}-${BUILD_ID}`;

@@ -13,17 +13,20 @@ export function nativeContainer() {
 export const directAndroidPush = import.meta.env.VITE_ANDROID_FCM !== "true";
 async function directPlugin() {
   const { registerPlugin } = await import("@capacitor/core");
-  return registerPlugin<{
+  const plugin = registerPlugin<{
     start(options: { endpoint: string; token: string }): Promise<void>;
     stop(options: { endpoint: string }): Promise<void>;
     addListener(name: "open", callback: () => void): Promise<PluginListenerHandle>;
   }>("HaiNeiPush");
+  // Capacitor's proxy exposes every property, including "then". Wrap it so
+  // resolving this async loader never treats the plugin itself as a promise.
+  return { plugin };
 }
 
 let bridge: ReturnType<typeof directPlugin> | undefined;
 export async function controlDirectPush(endpoint: string, token?: string) {
   if (!endpoint.startsWith("android:")) return;
-  const plugin = await withTimeout(
+  const { plugin } = await withTimeout(
     (bridge ??= directPlugin()), ANDROID_PUSH_BRIDGE_TIMEOUT_MS, "加载 Android 推送组件超时，请重试",
   );
   const change = token ? plugin.start({ endpoint, token }) : plugin.stop({ endpoint });
@@ -103,11 +106,12 @@ export async function androidSubscription(request: boolean, previous = "") {
 
 export async function listenForAndroidPush(open: () => void, refresh: (endpoint: string) => Promise<void>) {
   if (!nativeContainer() || !supportsAndroidPush()) return;
-  const { PushNotifications: plugin } = await import("@capacitor/push-notifications");
   if (import.meta.env.VITE_ANDROID_FCM !== "true") {
-    await (await (bridge ??= directPlugin())).addListener("open", open);
+    const { plugin } = await (bridge ??= directPlugin());
+    await plugin.addListener("open", open);
     return;
   }
+  const { PushNotifications: plugin } = await import("@capacitor/push-notifications");
   await plugin.addListener("pushNotificationActionPerformed", open);
   await plugin.addListener("registration", ({ value }) => {
     if (!registration) void refresh("fcm:" + value).catch(() => console.warn("Android push refresh failed"));
