@@ -17,6 +17,7 @@ type NativeVersion = {
 
 type NativeUpdaterPlugin = {
   getCurrentVersion: () => Promise<NativeVersion>;
+  getUpdateManifest?: () => Promise<unknown>;
   installApk: (options: { url: string; sha256: string }) => Promise<void>;
 };
 
@@ -76,6 +77,13 @@ async function fetchManifestFromUrl(url: string) {
 }
 
 async function fetchManifest(): Promise<AndroidUpdateManifest> {
+  const plugin = nativeUpdater();
+  if (plugin?.getUpdateManifest) {
+    const manifest = await plugin.getUpdateManifest();
+    if (!validManifest(manifest)) throw new Error("更新信息格式无效");
+    return manifest;
+  }
+
   try {
     return await fetchManifestFromUrl(MANIFEST_URL);
   } catch (directError) {

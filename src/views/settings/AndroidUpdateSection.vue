@@ -17,6 +17,7 @@
         {{ checkingAndroidUpdate ? "检查中…" : "检查更新" }}
       </button>
     </div>
+    <p v-if="androidUpdateError" class="section-detail" role="status">{{ androidUpdateError }}</p>
   </details>
 </template>
 
@@ -31,6 +32,7 @@ const ui = useUIStore();
 const checkingAndroidUpdate = ref(false);
 const androidVersionName = ref("");
 const androidUpdateSummary = ref("自动检查更新");
+const androidUpdateError = ref("");
 
 async function refreshAndroidVersion() {
   try {
@@ -45,6 +47,7 @@ useDeferredSettingsRefresh({ refresh: () => void refreshAndroidVersion() });
 async function checkForAndroidAppUpdate() {
   if (checkingAndroidUpdate.value) return;
   checkingAndroidUpdate.value = true;
+  androidUpdateError.value = "";
   androidUpdateSummary.value = "正在检查…";
   try {
     const update = await checkAndroidUpdate(true);
@@ -58,7 +61,8 @@ async function checkForAndroidAppUpdate() {
     await refreshAndroidVersion();
   } catch (error) {
     androidUpdateSummary.value = "检查失败";
-    ui.addToast(error instanceof Error ? error.message : "检查更新失败", 2_500, "error");
+    androidUpdateError.value = error instanceof Error ? error.message : "检查更新失败";
+    ui.addToast(androidUpdateError.value, 2_500, "error");
   } finally {
     checkingAndroidUpdate.value = false;
   }
