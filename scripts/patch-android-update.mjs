@@ -83,20 +83,26 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.IOException;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONException;
 
 @CapacitorPlugin(name = "HaiNeiUpdater")
 public class HaiNeiUpdaterPlugin extends Plugin {
     private static final String RELEASE_PREFIX =
         "https://github.com/ganlinlaomu/HaiNei/releases/download/hainei-android-latest/";
+    private static final int MAX_MANIFEST_BYTES = 64 * 1024;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     @PluginMethod
@@ -115,6 +121,53 @@ public class HaiNeiUpdaterPlugin extends Plugin {
         } catch (Exception error) {
             call.reject("无法读取当前版本", "VERSION_READ_FAILED", error);
         }
+    }
+
+    private static HttpURLConnection openReleaseConnection(String url, int readTimeout) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        connection.setInstanceFollowRedirects(true);
+        connection.setConnectTimeout(15000);
+        connection.setReadTimeout(readTimeout);
+        connection.setUseCaches(false);
+        connection.setRequestProperty("User-Agent", "HaiNei-Android-Updater");
+        return connection;
+    }
+
+    @PluginMethod
+    public void getUpdateManifest(PluginCall call) {
+        executor.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                connection = openReleaseConnection(RELEASE_PREFIX + "update.json", 15000);
+                int status = connection.getResponseCode();
+                if (status != HttpURLConnection.HTTP_OK) {
+                    call.reject("更新清单请求失败（HTTP " + status + "）", "UPDATE_MANIFEST_HTTP");
+                    return;
+                }
+
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
+                try (InputStream input = connection.getInputStream()) {
+                    byte[] buffer = new byte[4096];
+                    int length;
+                    while ((length = input.read(buffer)) != -1) {
+                        if (output.size() + length > MAX_MANIFEST_BYTES) {
+                            call.reject("更新清单大小无效", "INVALID_UPDATE_MANIFEST");
+                            return;
+                        }
+                        output.write(buffer, 0, length);
+                    }
+                }
+                call.resolve(new JSObject(new String(output.toByteArray(), StandardCharsets.UTF_8)));
+            } catch (SocketTimeoutException error) {
+                call.reject("连接 GitHub 检查更新超时", "UPDATE_MANIFEST_TIMEOUT", error);
+            } catch (JSONException error) {
+                call.reject("更新清单格式无效", "INVALID_UPDATE_MANIFEST", error);
+            } catch (IOException error) {
+                call.reject("无法连接 GitHub 下载更新清单，请检查网络", "UPDATE_MANIFEST_FAILED", error);
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
     }
 
     @PluginMethod
@@ -152,12 +205,7 @@ public class HaiNeiUpdaterPlugin extends Plugin {
                     throw new IllegalStateException("无法创建更新目录");
                 }
 
-                connection = (HttpURLConnection) new URL(url).openConnection();
-                connection.setInstanceFollowRedirects(true);
-                connection.setConnectTimeout(15000);
-                connection.setReadTimeout(60000);
-                connection.setRequestProperty("User-Agent", "HaiNei-Android-Updater");
-                connection.connect();
+                connection = openReleaseConnection(url, 60000);
 
                 int status = connection.getResponseCode();
                 if (status < 200 || status >= 300) {

@@ -2,7 +2,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { checkAndroidUpdate } from "@/services/androidUpdater";
 
 const tempRoots: string[] = [];
 
@@ -41,6 +42,7 @@ function makeAndroidFixture() {
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -136,6 +138,34 @@ describe("Android self update", () => {
       commit: "abc123",
       notes: "quoted replies and updater",
     });
+  });
+
+  it("uses the Android updater bridge when the WebView blocks GitHub redirects", async () => {
+    const manifest = {
+      versionCode: 101283,
+      versionName: "0.1.245+1283",
+      apkUrl: "https://github.com/ganlinlaomu/HaiNei/releases/download/hainei-android-latest/HaiNei.apk",
+      sha256: "a".repeat(64),
+      notes: "Android updater",
+      publishedAt: "2027-01-02T00:00:00Z",
+      commit: "abc123",
+    };
+    const plugin = {
+      getCurrentVersion: vi.fn(async () => ({ versionCode: 101281, versionName: "0.1.244+1281" })),
+      getUpdateManifest: vi.fn(async () => manifest),
+    };
+    vi.stubGlobal("window", { Capacitor: {
+      isNativePlatform: () => true, getPlatform: () => "android", Plugins: { HaiNeiUpdater: plugin },
+    } });
+    const browserFetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", browserFetch);
+
+    await expect(checkAndroidUpdate(true)).resolves.toEqual(manifest);
+    plugin.getCurrentVersion.mockResolvedValueOnce({ versionCode: manifest.versionCode, versionName: manifest.versionName });
+    await expect(checkAndroidUpdate(true)).resolves.toBeNull();
+    plugin.getUpdateManifest.mockResolvedValueOnce({ ...manifest, apkUrl: "https://example.com/HaiNei.apk" });
+    await expect(checkAndroidUpdate(true)).rejects.toThrow("更新信息格式无效");
+    expect(browserFetch).not.toHaveBeenCalled();
   });
 
   it("keeps update discovery restricted to the HaiNei rolling release", () => {
