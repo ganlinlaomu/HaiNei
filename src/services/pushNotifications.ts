@@ -1,6 +1,7 @@
 import { androidSubscription, controlDirectPush, nativeContainer, supportsAndroidPush } from "./androidPush";
 import type { EventTemplate, VerifiedEvent, NostrEvent } from "nostr-tools";
 import { deviceStorage } from "@/services/deviceStorage";
+import { withTimeout } from "@/utils/withTimeout";
 import { debugLog, startupMark } from "@/utils/debugLog";
 import { sha256Hex, signWorkerRequest, signedWorkerPost } from "@/services/workerAuth";
 import { DEFAULT_HAINEI_WORKER_URL, haineiWorkerBaseUrl, resolveHaiNeiWorkerBaseUrl } from "@/services/workerUrl";
@@ -10,6 +11,8 @@ const PUSH_ACTION = "hainei_push";
 const SERVICE_WORKER_TIMEOUT_MS = 10_000;
 const PUSH_SUBSCRIBE_TIMEOUT_MS = 15_000;
 const FETCH_TIMEOUT_MS = 15_000;
+const PUSH_SIGN_TIMEOUT_MS = 30_000;
+const PUSH_POLICY_READ_TIMEOUT_MS = 10_000;
 const PUSH_SYNC_COOLDOWN_MS = 10 * 60_000;
 
 type SignEvent = (event: EventTemplate) => Promise<VerifiedEvent>;
@@ -32,40 +35,22 @@ async function responseJson(response: Response, fallback: string) {
   return body;
 }
 
-function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number, message: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = globalThis.setTimeout(() => reject(new Error(message)), timeoutMs);
-    Promise.resolve(promise).then(
-      value => {
-        globalThis.clearTimeout(timer);
-        resolve(value);
-      },
-      error => {
-        globalThis.clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
-}
-
 async function pushFetch(input: RequestInfo | URL, init: RequestInit, timeoutMessage = "推送服务请求超时") {
   const controller = new AbortController();
-  return new Promise<Response>((resolve, reject) => {
-    const timer = globalThis.setTimeout(() => {
-      controller.abort();
-      reject(new Error(timeoutMessage));
-    }, FETCH_TIMEOUT_MS);
-    fetch(input, { ...init, signal: controller.signal }).then(
-      response => {
-        globalThis.clearTimeout(timer);
-        resolve(response);
-      },
-      error => {
-        globalThis.clearTimeout(timer);
-        reject(error);
-      },
-    );
+  const request = fetch(input, { ...init, signal: controller.signal }).then(async response => {
+    // Keep the deadline active until the JSON body has arrived as well as the headers.
+    if (!response.body) return response;
+    return new Response(await response.arrayBuffer(), {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
   });
+  try {
+    return await withTimeout(request, FETCH_TIMEOUT_MS, timeoutMessage);
+  } finally {
+    controller.abort();
+  }
 }
 
 export function pushServiceErrorMessage(status: number, code: unknown, fallback: string) {
@@ -83,7 +68,10 @@ export function pushServiceErrorMessage(status: number, code: unknown, fallback:
 
 async function authenticatedPost(path: string, payload: Record<string, unknown>, pubkey: string, signEvent: SignEvent) {
   const url = `${baseUrl()}${path}`;
-  const response = await signedWorkerPost(signEvent, pubkey, {
+  const sign: SignEvent = event => withTimeout(
+    signEvent(event), PUSH_SIGN_TIMEOUT_MS, "等待推送授权签名超时，请在签名器中确认后重试",
+  );
+  const response = await signedWorkerPost(sign, pubkey, {
     action: PUSH_ACTION,
     url,
     payload,
@@ -291,7 +279,11 @@ function subscriptionEndpoint(subscription: DeviceSubscription) {
 }
 
 async function effectiveAuthorizedSenders(pubkey: string, senderPubkeys: string[]) {
-  const muted = new Set(await friendRepository.listMutedPeers(pubkey).catch(() => [] as string[]));
+  const muted = new Set(await withTimeout(
+    friendRepository.listMutedPeers(pubkey),
+    PUSH_POLICY_READ_TIMEOUT_MS,
+    "读取免打扰设置超时，请重试",
+  ));
   return [...new Set(senderPubkeys.map(value => value.toLowerCase()))]
     .filter(value => !muted.has(value))
     .sort();
@@ -329,6 +321,8 @@ async function syncRegisteredPush(
     await controlDirectPush(endpoint, deviceStorage.getItem(presenceTokenKey(pubkey))!);
     return;
   }
+  // Keep the generated device ID if the registration response is lost.
+  if (!previous && endpoint.startsWith("android:")) deviceStorage.setItem(endpointKey(pubkey), endpoint);
   const result = await authenticatedPost("/api/push/sync", {
     subscription: subscription.toJSON(),
     senderPubkeys: authorized,
@@ -338,8 +332,8 @@ async function syncRegisteredPush(
   if (!/^[A-Za-z0-9_-]{40,64}$/.test(presenceToken)) throw new Error("推送服务未返回设备状态令牌");
   deviceStorage.setItem(endpointKey(pubkey), endpoint);
   deviceStorage.setItem(presenceTokenKey(pubkey), presenceToken);
-  deviceStorage.setItem(syncMetadataKey(pubkey), JSON.stringify({ endpoint, policyHash, verifiedAt: Date.now() }));
   await controlDirectPush(endpoint, presenceToken);
+  deviceStorage.setItem(syncMetadataKey(pubkey), JSON.stringify({ endpoint, policyHash, verifiedAt: Date.now() }));
 }
 
 /** Detach this device's endpoint from an outgoing account; keep the browser
