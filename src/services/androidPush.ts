@@ -14,6 +14,7 @@ export const directAndroidPush = import.meta.env.VITE_ANDROID_FCM !== "true";
 async function directPlugin() {
   const { registerPlugin } = await import("@capacitor/core");
   const plugin = registerPlugin<{
+    notificationsEnabled(): Promise<{ enabled: boolean }>;
     start(options: { endpoint: string; token: string }): Promise<void>;
     stop(options: { endpoint: string }): Promise<void>;
     addListener(name: "open", callback: () => void): Promise<PluginListenerHandle>;
@@ -24,11 +25,15 @@ async function directPlugin() {
 }
 
 let bridge: ReturnType<typeof directPlugin> | undefined;
-export async function controlDirectPush(endpoint: string, token?: string) {
-  if (!endpoint.startsWith("android:")) return;
-  const { plugin } = await withTimeout(
+function directPushBridge() {
+  return withTimeout(
     (bridge ??= directPlugin()), ANDROID_PUSH_BRIDGE_TIMEOUT_MS, "加载 Android 推送组件超时，请重试",
   );
+}
+
+export async function controlDirectPush(endpoint: string, token?: string) {
+  if (!endpoint.startsWith("android:")) return;
+  const { plugin } = await directPushBridge();
   const change = token ? plugin.start({ endpoint, token }) : plugin.stop({ endpoint });
   await withTimeout(change, ANDROID_PUSH_BRIDGE_TIMEOUT_MS,
     token ? "启动 Android 后台推送超时，请重试" : "关闭 Android 后台推送超时，请重试");
@@ -78,6 +83,7 @@ async function registerDevice() {
 }
 
 export async function androidSubscription(request: boolean, previous = "") {
+  const directPush = import.meta.env.VITE_ANDROID_FCM !== "true";
   const { PushNotifications: plugin } = await withTimeout(
     import("@capacitor/push-notifications"), ANDROID_PUSH_BRIDGE_TIMEOUT_MS, "加载 Android 通知组件超时，请重试",
   );
@@ -90,11 +96,18 @@ export async function androidSubscription(request: boolean, previous = "") {
     ));
   }
   if (receive !== "granted") throw new Error("请在 Android 系统设置中允许海内发送通知");
+  if (directPush) {
+    const { plugin: direct } = await directPushBridge();
+    const { enabled } = await withTimeout(
+      direct.notificationsEnabled(), ANDROID_PUSH_BRIDGE_TIMEOUT_MS, "读取 Android 通知权限超时，请重试",
+    );
+    if (!enabled) throw new Error("请在 Android 系统设置中允许海内发送通知");
+  }
   await withTimeout(Promise.all([
     plugin.createChannel({ id: "hainei_message", name: "私信消息", importance: 4 }),
     plugin.createChannel({ id: "hainei_call", name: "语音来电", importance: 4 }),
   ]), ANDROID_PUSH_BRIDGE_TIMEOUT_MS, "创建 Android 通知频道超时，请重试");
-  if (import.meta.env.VITE_ANDROID_FCM !== "true") {
+  if (directPush) {
     const endpoint = previous.startsWith("android:") ? previous :
       "android:" + Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
     return { endpoint, toJSON: () => ({ endpoint }) };
