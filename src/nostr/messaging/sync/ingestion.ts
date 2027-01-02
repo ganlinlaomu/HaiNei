@@ -1,3 +1,4 @@
+import { lastItem } from "@/utils/lastItem";
 import { BoundedSet } from "@/utils/boundedSet";
 import type { NostrEvent } from "nostr-tools";
 import { decodeMessageEvent, type CanonicalMessage, type DecodeContext } from "@/nostr/messaging/protocol";
@@ -449,7 +450,7 @@ export class MessageIngestionPipeline {
         if (!result.deferred) finalized++;
       }
       if (records.length < 50) break;
-      afterId = records.at(-1)?.id;
+      afterId = lastItem(records)?.id;
       }
       return finalized;
     })().finally(() => {

@@ -204,7 +204,8 @@ const summary = computed(() => ({
 }));
 
 const lastSend = computed<LastSend | null>(() => {
-  const startIndex = logs.entries.findLastIndex((entry) => entry.event === "message_publish_start");
+  let startIndex = logs.entries.length - 1;
+  while (startIndex >= 0 && logs.entries[startIndex].event !== "message_publish_start") startIndex--;
   if (startIndex < 0) return null;
   const start = logs.entries[startIndex];
   const data = start.data || {};

@@ -1,3 +1,4 @@
+import { lastItem } from "@/utils/lastItem";
 import { computed, nextTick, ref, watch, type Ref } from "vue";
 import { installManualScrollAnchoring } from "@/utils/scrollAnchor";
 import { distanceFromBottom, distanceFromTop, scrollToListBottom, supportsReverseScroll } from "@/utils/reverseScroll";
@@ -472,7 +473,7 @@ export function useChatMessageWindow(options: {
     const previousWindowEnd = Math.min(windowEnd.value, previousIds.length);
     const previousFirstId = previousIds[windowStart.value];
     const previousWindowLastId = previousIds[Math.max(windowStart.value, previousWindowEnd - 1)];
-    const previousConversationLastId = previousIds.at(-1);
+    const previousConversationLastId = lastItem(previousIds);
     const previousConversationLastIndex = previousConversationLastId ? nextIds.indexOf(previousConversationLastId) : -1;
     const hasNewTail = !!nextIds.length
       && (!previousConversationLastId || previousConversationLastIndex < nextIds.length - 1);

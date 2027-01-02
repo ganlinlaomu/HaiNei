@@ -1,3 +1,4 @@
+import { lastItem } from "@/utils/lastItem";
 import { defineStore } from "pinia";
 import { useKeyStore } from "./keys";
 import { likeNotificationId, useInteractionsStore, type Comment } from "./interactions";
@@ -177,7 +178,7 @@ export const useNotificationsStore = defineStore("notifications", {
       const syncedState = (typeof indexedDB === "undefined" ? undefined : (await metaRepository.get(targetPk, "notification_state"))?.value) as SyncedNotificationState | undefined;
       this.readCursor = syncedState ? undefined : normalizedReadCursor(this.meta ? {
         lastReadCreatedAt: this.meta.lastSeenAt,
-        lastReadMessageId: this.meta.seenEventIds.at(-1) || "",
+        lastReadMessageId: lastItem(this.meta.seenEventIds) || "",
       } : undefined);
       if (syncedState) this.applySyncedState(syncedState, false);
 

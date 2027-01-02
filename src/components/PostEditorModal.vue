@@ -259,6 +259,7 @@
 </template>
 
 <script lang="ts">
+import { randomId } from "@/utils/randomId";
 import { useDialogFocus } from "@/composables/useDialogFocus";
 import { useMentionComposer } from "@/composables/useMentionComposer";
 import { onBeforeAccountLock } from "@/services/accountLifecycle";
@@ -368,7 +369,7 @@ export default defineComponent({
         return;
       }
       const insertAt = afterIndex === undefined ? todoTasks.value.length : Math.min(todoTasks.value.length, afterIndex + 1);
-      todoTasks.value.splice(insertAt, 0, { id: crypto.randomUUID(), text: "", done: false });
+      todoTasks.value.splice(insertAt, 0, { id: randomId(), text: "", done: false });
       if (focus) {
         void nextTick(() => todoList.value?.querySelectorAll<HTMLTextAreaElement>(".composer-todo-input")[insertAt]?.focus());
       }
@@ -1332,7 +1333,7 @@ export default defineComponent({
           import("@/repositories/privateSpaceRepository"), import("@/services/privateSpaceSync"),
         ]);
         if (keys.pkHex !== account) return;
-        const record = await privateSpaceRepository.createWithContent(account, crypto.randomUUID(), draft);
+        const record = await privateSpaceRepository.createWithContent(account, randomId(), draft);
         notePrivateSpaceMutation(keys);
         clearPersistentDraft(account);
         const shareWith = kind === "todo" && keys.supportsNip44 ? [...todoShareWith.value] : [];

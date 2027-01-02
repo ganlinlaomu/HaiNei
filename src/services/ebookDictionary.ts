@@ -102,7 +102,7 @@ export async function lookupDictionary(word: string): Promise<DictionaryEntry | 
   if (!key || !(await isDictionaryInstalled())) return null;
   const first = await shard(key[0]);
   if (!first) return null;
-  const base = Object.hasOwn(first.words, key) ? key : first.forms[key];
+  const base = Object.prototype.hasOwnProperty.call(first.words, key) ? key : first.forms[key];
   if (!base || !/^[a-z]/.test(base)) return null;
   const source = base[0] === key[0] ? first : await shard(base[0]);
   const record = source?.words[base];

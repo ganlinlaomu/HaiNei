@@ -348,10 +348,11 @@ export async function migrateLocalVault(database: Dexie, account: string) {
         .limit(100)
         .toArray();
       if (!rows.length) break;
+      const last = rows[rows.length - 1];
       after =
         table.schema.primKey.keyPath instanceof Array
-          ? table.schema.primKey.keyPath.map((k) => rows.at(-1)[k])
-          : rows.at(-1)[table.schema.primKey.keyPath as string];
+          ? table.schema.primKey.keyPath.map((k) => last[k])
+          : last[table.schema.primKey.keyPath as string];
       const own = rows.filter((row) => row.accountPubkey === account);
       if (own.length) await table.bulkPut(own);
     }
@@ -374,7 +375,7 @@ export async function migrateLocalVault(database: Dexie, account: string) {
         .limit(100)
         .toArray();
       if (!rows.length) break;
-      after = rows.at(-1)[keyName];
+      after = rows[rows.length - 1][keyName];
       await database.transaction("rw", legacy, scoped, async () => {
         for (const row of rows) {
           const copy = await scoped.get([account, row[keyName]]);

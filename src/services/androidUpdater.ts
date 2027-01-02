@@ -1,4 +1,7 @@
 import { deviceStorage } from "@/services/deviceStorage";
+import { isNativeAndroidApp } from "@/utils/androidRuntime";
+
+export { isNativeAndroidApp };
 
 export type AndroidUpdateManifest = {
   versionCode: number;
@@ -22,8 +25,6 @@ type NativeUpdaterPlugin = {
 };
 
 type CapacitorGlobal = {
-  isNativePlatform?: () => boolean;
-  getPlatform?: () => string;
   isPluginAvailable?: (name: string) => boolean;
   Plugins?: Record<string, unknown>;
 };
@@ -45,11 +46,6 @@ function nativeUpdater(): NativeUpdaterPlugin | null {
   const cap = capacitor();
   const plugin = cap?.Plugins?.HaiNeiUpdater as NativeUpdaterPlugin | undefined;
   return plugin || null;
-}
-
-export function isNativeAndroidApp(): boolean {
-  const cap = capacitor();
-  return cap?.isNativePlatform?.() === true && cap?.getPlatform?.() === "android";
 }
 
 function validManifest(value: unknown): value is AndroidUpdateManifest {
