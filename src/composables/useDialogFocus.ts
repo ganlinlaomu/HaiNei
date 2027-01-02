@@ -1,3 +1,4 @@
+import { lastItem } from "@/utils/lastItem";
 import { nextTick, onBeforeUnmount, watch, type Ref } from "vue";
 
 const focusable =
@@ -23,7 +24,7 @@ export function useDialogFocus(
       panel.querySelectorAll<HTMLElement>(focusable),
     ).filter((el) => el.getClientRects().length > 0);
     const first = controls[0],
-      last = controls.at(-1);
+      last = lastItem(controls);
     if (!first || !last) {
       event.preventDefault();
       panel.focus();

@@ -88,6 +88,7 @@
 </template>
 
 <script lang="ts">
+import { lastItem } from "@/utils/lastItem";
 import { defineComponent, ref, onMounted, onBeforeUnmount, onActivated, onDeactivated, computed, watch, nextTick } from "vue";
 import { useFriendsStore } from "@/stores/friends";
 import { useNotificationsStore } from "@/stores/notifications";
@@ -465,7 +466,7 @@ export default defineComponent({
       if (!readyForPending.value) return;
       refreshVisibleInbox();
       const posts = displayedMessages.value.filter(message => !message.privateNote);
-      const oldest = posts.at(-1)?.created_at ?? 0;
+      const oldest = lastItem(posts)?.created_at ?? 0;
       const showAll = historyExhausted.value && messagesRef.value.length - privateCards.value.length <= posts.length;
       const cards = privateCards.value
         .filter(card => showAll || posts.length === 0 || card.created_at >= oldest)
@@ -722,7 +723,7 @@ async function safeUpdateLocalRefs() {
           const records=await syncedMessageRepository.listHistoryPage(account,historyCursor);
           if(keys.pkHex!==account)return;
           historyExhausted.value=records.length<100;
-          const last=records.at(-1);
+          const last=lastItem(records);
           if(last)historyCursor={createdAt:last.createdAt,id:last.id};
           const restored=records.map(syncedMessageRecordToInboxItem);
           storedHistory.value=[...storedHistory.value,...restored];

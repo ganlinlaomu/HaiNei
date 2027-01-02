@@ -178,6 +178,7 @@
 </template>
 
 <script setup lang="ts">
+import { randomId } from "@/utils/randomId";
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import SecondaryPageHeader from "@/components/SecondaryPageHeader.vue";
@@ -843,7 +844,7 @@ function commitPendingTaskInput() {
     error.value = "最多只能添加 1000 项待办，当前输入未保存";
     return false;
   }
-  editor.value.tasks.push({ id: crypto.randomUUID(), text: value, done: false });
+  editor.value.tasks.push({ id: randomId(), text: value, done: false });
   newTaskText.value = "";
   return true;
 }
@@ -892,7 +893,7 @@ async function createTodoForDate(due: number) {
   if (!Number.isSafeInteger(due) || !keys.isUnlocked) return;
   await create("todo");
   if (editor.value?.kind !== "todo" || !isUnsavedDraft.value) return;
-  editor.value.tasks.push({ id: crypto.randomUUID(), text: "", done: false, due });
+  editor.value.tasks.push({ id: randomId(), text: "", done: false, due });
 }
 
 async function open(note: PrivateSpaceRecord) {

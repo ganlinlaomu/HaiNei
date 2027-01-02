@@ -5,16 +5,17 @@ import {
   sealLocalVaultBytes,
 } from "@/services/localVault";
 import { onBeforeAccountLock } from "@/services/accountLifecycle";
+import { isConstrainedAndroidApp } from "@/utils/androidRuntime";
 import { logger } from "@/utils/logger";
 
 export const IMAGE_MEMORY_CACHE_MAX_BYTES = 48 * 1024 * 1024;
+const CONSTRAINED_IMAGE_MEMORY_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 export const IMAGE_PERSISTENT_CACHE_MAX_BYTES = 1024 * 1024 * 1024;
 
 type MemoryImageEntry = {
   blob: Blob;
   mime: string;
   timestamp: number;
-  lastAccess: number;
 };
 
 const memoryByAccount = new Map<string, Map<string, MemoryImageEntry>>();
@@ -36,25 +37,6 @@ function accountCache(accountPubkey: string) {
   return { account, cache };
 }
 
-function evictToLimit(account: string, cache: Map<string, MemoryImageEntry>) {
-  let total = bytesByAccount.get(account) || 0;
-  while (total > IMAGE_MEMORY_CACHE_MAX_BYTES && cache.size) {
-    let oldestKey = "";
-    let oldestAccess = Number.POSITIVE_INFINITY;
-    for (const [key, entry] of cache) {
-      if (entry.lastAccess < oldestAccess) {
-        oldestAccess = entry.lastAccess;
-        oldestKey = key;
-      }
-    }
-    const evicted = cache.get(oldestKey);
-    if (!evicted) break;
-    cache.delete(oldestKey);
-    total -= evicted.blob.size;
-  }
-  bytesByAccount.set(account, Math.max(0, total));
-}
-
 function storeMemoryImage(
   accountPubkey: string,
   url: string,
@@ -64,11 +46,24 @@ function storeMemoryImage(
   const { account, cache } = accountCache(accountPubkey);
   const previous = cache.get(url);
   let total = bytesByAccount.get(account) || 0;
-  if (previous) total -= previous.blob.size;
-  const now = Date.now();
-  cache.set(url, { blob, mime, timestamp: now, lastAccess: now });
-  bytesByAccount.set(account, total + blob.size);
-  evictToLimit(account, cache);
+  if (previous) {
+    cache.delete(url);
+    total -= previous.blob.size;
+  }
+  const limit = isConstrainedAndroidApp()
+    ? CONSTRAINED_IMAGE_MEMORY_CACHE_MAX_BYTES
+    : IMAGE_MEMORY_CACHE_MAX_BYTES;
+  if (blob.size <= limit) {
+    cache.set(url, { blob, mime, timestamp: Date.now() });
+    total += blob.size;
+  }
+  // Reads and overwrites move entries to the end, so eviction walks oldest first.
+  for (const [key, entry] of cache) {
+    if (total <= limit) break;
+    cache.delete(key);
+    total -= entry.blob.size;
+  }
+  bytesByAccount.set(account, total);
 }
 
 async function cacheIdForReference(reference: string) {
@@ -170,7 +165,6 @@ export async function getImageFromCache(
   const cache = memoryByAccount.get(account);
   const entry = cache?.get(url);
   if (entry) {
-    entry.lastAccess = Date.now();
     cache!.delete(url);
     cache!.set(url, entry);
     return { blob: entry.blob, mime: entry.mime };

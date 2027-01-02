@@ -1,10 +1,11 @@
+import { randomId } from "@/utils/randomId";
 import type { PrivateSpaceDraft } from "@/repositories/privateSpaceRepository";
 import type { PrivateSpaceRecord } from "@/db/dexie";
 
 /** UI-only draft. Calling this function must never write IndexedDB or schedule cloud sync. */
 export function makeUnsavedPrivateSpaceDraft(
   account: string, kind: "note" | "todo",
-  id = crypto.randomUUID(), now = Date.now(),
+  id = randomId(), now = Date.now(),
 ): PrivateSpaceRecord {
   return {
     accountPubkey: account, id, kind, title: "", body: "",

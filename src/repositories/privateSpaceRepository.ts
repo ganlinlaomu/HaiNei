@@ -1,3 +1,4 @@
+import { randomId } from "@/utils/randomId";
 import {
   db, type HaiNeiDatabase, type PrivateSpaceRecord, type PrivateSpaceShare, type PrivateSpaceTask, type SharedTodoContent,
 } from "@/db/dexie";
@@ -102,7 +103,7 @@ export class PrivateSpaceRepository {
           && !samePrivateSpaceContents(existing, remote)) {
         // Preserve genuine divergent edits, including tombstones. Identical
         // backup restores are already represented by the remote version.
-        const copyId = crypto.randomUUID();
+        const copyId = randomId();
         const now = Date.now();
         await this.database.accountNotes.add({
           ...existing, id: copyId, title: existing.title + "（冲突副本）",
@@ -221,7 +222,7 @@ export class PrivateSpaceRepository {
     const now = Date.now();
     const record: PrivateSpaceRecord = {
       accountPubkey: owner,
-      id: crypto.randomUUID(),
+      id: randomId(),
       kind,
       title: "",
       body: "",

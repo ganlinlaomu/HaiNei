@@ -71,6 +71,7 @@ import AndroidUpdateNotification from "@/components/AndroidUpdateNotification.vu
 import { useUIStore } from "@/stores/ui";
 import { loadPostEditor, preloadPostEditor } from "@/components/postEditorLoader";
 import { isChunkLoadError, reloadForStaleChunk } from "@/utils/chunkLoadRecovery";
+import { isConstrainedAndroidApp } from "@/utils/androidRuntime";
 import { requestPersistentStorage } from "@/services/persistentStorage";
 import { useKeyStore } from "@/stores/keys";
 import { warmReadRelaysForSession } from "@/nostr/relayWarmup";
@@ -98,6 +99,7 @@ export default defineComponent({
   setup() {
     const route = useRoute();
     const router = useRouter();
+    const skipOptionalWarmups = isConstrainedAndroidApp();
     let stopAutoLock: (() => void) | undefined;
     let stopForegroundResume: (() => void) | undefined;
     let stopActivityMonitor: (() => void) | undefined;
@@ -148,12 +150,12 @@ export default defineComponent({
     }
 
     function schedulePostEditorWarmup() {
-      if (hideAppChrome.value || postEditorReady.value) return;
+      if (skipOptionalWarmups || hideAppChrome.value || postEditorReady.value) return;
       scheduleBackgroundTask("preload-post-editor", preparePostEditor, { priority: "idle", timeoutMs: 2_500 });
     }
 
     function scheduleBottomTabWarmup() {
-      if (bottomTabsPreloaded || !keys.isLoggedIn || !keys.isUnlocked) return;
+      if (skipOptionalWarmups || bottomTabsPreloaded || !keys.isLoggedIn || !keys.isUnlocked) return;
       scheduleBackgroundTask("preload-bottom-tabs", async () => {
         bottomTabsPreloaded = true;
         await preloadBottomTabViews();

@@ -407,6 +407,7 @@
 </template>
 
 <script setup lang="ts">
+import { lastItem } from "@/utils/lastItem";
 import { compareInboxItems } from "@/nostr/messaging/sync/sorting";
 import { networkOnline } from "@/services/networkStatus";
 import { onBeforeAccountLock } from "@/services/accountLifecycle";
@@ -1225,8 +1226,8 @@ function markVisibleMessagesRead() {
     pageVisible: document.visibilityState === "visible",
   })) return Promise.resolve();
   // Showing a sealed preview is never equivalent to reading its content.
-  const latest = windowMessages.value.filter(message => !hasDisappearingMarker(message.tags)
-    && (!message.outgoing || message.outgoing.state === "sent")).at(-1);
+  const latest = lastItem(windowMessages.value.filter(message => !hasDisappearingMarker(message.tags)
+    && (!message.outgoing || message.outgoing.state === "sent")));
   if (!latest) return Promise.resolve();
   // Scrolling at the tail calls this many times per second, and each
   // markPeerRead rescans the whole inbox. Skip a target already marked or in flight.

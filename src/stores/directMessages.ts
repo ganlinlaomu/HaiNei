@@ -1,3 +1,4 @@
+import { lastItem } from "@/utils/lastItem";
 import { reportReadPushMessages } from "@/services/pushNotifications";
 import { defineStore } from "pinia";
 import type { FriendshipRecord, OutgoingDmTaskRecord } from "@/db/dexie";
@@ -1610,11 +1611,11 @@ export const useDirectMessagesStore = defineStore("directMessages", {
         && !item.conversationId?.startsWith("local:")
         && !hasDisappearingMarker(item.tags);
       const requestedReadThrough = readThrough
-        ? directMessagesForPeer([readThrough], account, peer, {
+        ? lastItem(directMessagesForPeer([readThrough], account, peer, {
           friendship: useFriendshipsStore().getRecord(peer),
           preference: this.preferencesByPeer[peer],
           enforceAuthorization: true,
-        }).filter(readable).at(-1)
+        }).filter(readable))
         : undefined;
       // Historical/unauthorized/sealed explicit targets may not silently advance
       // to the newest message. Preserve the existing special case for a locally
@@ -1624,7 +1625,7 @@ export const useDirectMessagesStore = defineStore("directMessages", {
       const optimisticSent = readThrough?.outgoing?.state === "sent"
         && (readThrough.id.startsWith("local:") || readThrough.conversationId?.startsWith("local:"));
       if (readThrough && !requestedReadThrough && !optimisticSent) return;
-      const latest = requestedReadThrough || (optimisticSent || !readThrough ? items.filter(readable).at(-1) : undefined);
+      const latest = requestedReadThrough || (optimisticSent || !readThrough ? lastItem(items.filter(readable)) : undefined);
       if (!latest?.conversationId) return;
       const conversationId = latest.conversationId;
       const previous = this.readCursors[conversationId];
@@ -1698,11 +1699,11 @@ export const useDirectMessagesStore = defineStore("directMessages", {
 
       // Receipts acknowledge only peer messages, even if the local read position
       // advanced through our own later message.
-      const latestIncoming = [...items, ...(readThrough ? [readThrough] : [])]
+      const latestIncoming = lastItem([...items, ...(readThrough ? [readThrough] : [])]
         .filter(item => item.pubkey !== account && readable(item)
           && item.conversationId === conversationId
           && !isMessageAfter(inboxComparable(item), candidate))
-        .sort(compareInboxItems).at(-1);
+        .sort(compareInboxItems));
       if (emitReceipt && latestIncoming && /^[0-9a-f]{64}$/i.test(latestIncoming.id)
         && isMessageAfter(inboxComparable(latestIncoming), previous)) {
         this.scheduleReceipt(peer, "read", {
@@ -1717,7 +1718,7 @@ export const useDirectMessagesStore = defineStore("directMessages", {
       invalidatePeerHistoryWarmup(this.loadedFor, peer);
       forgetChatHistory(this.loadedFor, peer);
       const items = this.peerMessages(peer);
-      const latest = items.at(-1);
+      const latest = lastItem(items);
       const preference: ConversationPreference = {
         ...this.preferencesByPeer[peer],
         hidden: true,
@@ -1736,7 +1737,7 @@ export const useDirectMessagesStore = defineStore("directMessages", {
       invalidatePeerHistoryWarmup(this.loadedFor, peer);
       forgetChatHistory(this.loadedFor, peer);
       const items = this.peerMessages(peer);
-      const latest = items.at(-1);
+      const latest = lastItem(items);
       const existing = this.preferencesByPeer[peer];
       const cutoffMessageId = latest?.outgoing ? "\uffff" : latest?.id;
       // An unsent local item has no final id; cover the rest of its second.

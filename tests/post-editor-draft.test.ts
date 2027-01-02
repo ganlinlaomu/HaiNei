@@ -231,7 +231,7 @@ describe("post editor close and media UX", () => {
     expect(source).toContain('<section v-if="postType === \'post\'" ref="visibilityRow" class="audience-section"');
     expect(source).toContain("🔒 仅自己可见");
     expect(source).toContain('if (postType.value !== "post" && !pendingPostRetry.value) {');
-    expect(source).toContain("await privateSpaceRepository.createWithContent(account, crypto.randomUUID(), draft);");
+    expect(source).toContain("await privateSpaceRepository.createWithContent(account, randomId(), draft);");
     expect(source).toContain("notePrivateSpaceMutation(keys);");
     expect(source).toContain('normalizeComposerTodoTasks(todoTasks.value)');
     expect(source).toContain('title: todoTitle.value.trim()');

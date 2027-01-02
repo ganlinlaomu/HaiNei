@@ -1,3 +1,4 @@
+import { lastItem } from "@/utils/lastItem";
 import { directMessagePeer, isDirectMessageTags } from "@/nostr/messaging/directMessages";
 import { isConversationMessage, messageClassOf } from "@/nostr/messaging/messageRouting";
 import { disappearingMetadata, hasDisappearingMarker, isExpiredDisappearing } from "@/nostr/messaging/disappearingMessages";
@@ -906,10 +907,9 @@ export class SyncedMessageRepository {
       .where("[accountPubkey+conversationId+createdAt+id]")
       .between([account, conversationId, newest[0].createdAt, ""], [account, conversationId, newest[0].createdAt, "\uffff"])
       .toArray();
-    const latestIncoming = messages
+    const latestIncoming = lastItem(messages
       .filter(item => item.senderPubkey !== account)
-      .sort(compareMessages)
-      .at(-1);
+      .sort(compareMessages));
     if (!latestIncoming) return false;
     return this.advanceReadState(account, conversationId, {
       lastReadCreatedAt: latestIncoming.createdAt,
