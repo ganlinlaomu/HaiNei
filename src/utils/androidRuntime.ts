@@ -9,9 +9,13 @@ export function isNativeAndroidApp(): boolean {
 
 export function isConstrainedAndroidApp(): boolean {
   if (!isNativeAndroidApp() || typeof navigator === "undefined") return false;
-  const androidVersion = navigator.userAgent.match(/\bAndroid (\d+)/i);
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  if (typeof memory === "number" && memory > 0 && memory <= 3) return true;
+
   // Android 7–11 WebViews may omit the rounded Device Memory hint.
-  return (androidVersion !== null && Number(androidVersion[1]) <= 11)
-    || (typeof memory === "number" && memory > 0 && memory <= 3);
+  const { userAgent } = navigator;
+  // Android 16+ WebViews can advertise the fixed "Android 10; K" value.
+  if (/\bAndroid 10; K\b/i.test(userAgent)) return false;
+  const androidVersion = userAgent.match(/\bAndroid (\d+)/i);
+  return androidVersion !== null && Number(androidVersion[1]) <= 11;
 }

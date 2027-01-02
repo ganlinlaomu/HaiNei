@@ -62,6 +62,9 @@ describe("v0.1.10 runtime smoothness", () => {
     expect(isConstrainedAndroidApp()).toBe(true);
     mockAndroid(14, 4);
     expect(isConstrainedAndroidApp()).toBe(false);
+    mockAndroid(16);
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 10; K; wv)" });
+    expect(isConstrainedAndroidApp()).toBe(false);
     mockAndroid(11, 2, false);
     expect(isConstrainedAndroidApp()).toBe(false);
   });
